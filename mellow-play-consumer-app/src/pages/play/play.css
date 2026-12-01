@@ -69,15 +69,6 @@
   50% { transform: translate3d(0, -7px, 0) rotate(1.5deg) scale(1.015, 0.99); }
 }
 .draw-bob { animation: draw-bob 3.4s ease-in-out infinite; }
-@keyframes santa-blink {
-  0%, 91%, 95.5%, 100% { transform: scaleY(1); }
-  93.2% { transform: scaleY(0.08); }
-}
-.santa-eyes {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: santa-blink 4.2s ease-in-out infinite;
-}
 
 /* ---- the chosen gift at centre stage ---- */
 @keyframes gift-idle { 0%, 100% { transform: translate3d(0, 0, 0) rotate(-3deg); } 50% { transform: translate3d(0, -10px, 0) rotate(3deg); } }
@@ -94,6 +85,12 @@
 .gift-idle { animation: gift-idle 2.4s ease-in-out infinite; }
 .gift-shake { animation: gift-shake 0.55s ease-in-out infinite; }
 .gift-pop { animation: gift-pop 0.42s ease-out forwards; }
+@keyframes gift-opening-enter {
+  0% { transform: scale(0.76); }
+  65% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+.gift-opening-enter { animation: gift-opening-enter 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.15) forwards; }
 
 /* light leaking out of the box while it shakes */
 @keyframes glow-build { 0% { opacity: 0.25; transform: scale(0.8); } 100% { opacity: 1; transform: scale(1.35); } }

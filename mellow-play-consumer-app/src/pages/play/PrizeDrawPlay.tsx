@@ -752,7 +752,7 @@ const PrizeDrawPlay: React.FC = () => {
             <div ref={stageRef} className="relative"
               onPointerDown={phase === 'ready' ? tapGift : undefined}
               style={{
-                width: 'min(62vw, 300px)',
+                width: phase === 'opening' ? 'min(78vw, 56vh, 420px)' : 'min(62vw, 300px)',
                 aspectRatio: '1 / 1',
                 willChange: 'transform',
                 cursor: phase === 'ready' ? 'pointer' : undefined,
@@ -760,41 +760,37 @@ const PrizeDrawPlay: React.FC = () => {
                 touchAction: 'manipulation',
               }}>
               {!use3d && (
-                <>
+                <div className={phase === 'opening' ? 'relative h-full w-full gift-opening-enter' : 'relative h-full w-full'}>
                   <div className={`absolute stage-glow ${phase === 'opening' || tapCount > 0 ? 'build' : 'calm'}`}
                     style={{ inset: '-40%', borderRadius: '50%', willChange: 'transform, opacity', pointerEvents: 'none' }} />
                   <img src={giftSrc} alt="" draggable={false}
                     className={`relative h-full w-full ${phase === 'opening' ? 'gift-shake' : 'gift-idle'}`}
                     style={{ willChange: 'transform' }} />
-                </>
+                </div>
               )}
             </div>
             {notice && <p className="max-w-xs rounded-2xl bg-black/30 px-4 py-2 text-center text-sm font-semibold">{notice}</p>}
-            <div
-              aria-hidden={phase !== 'ready'}
-              className={`flex flex-col items-center gap-5 transition-opacity duration-200 ${phase === 'ready' ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
-              style={{ pointerEvents: 'none' }}
-            >
-              <button
-                className="draw-btn gold big"
-                style={{ pointerEvents: phase === 'ready' ? 'auto' : 'none' }}
-                disabled={phase !== 'ready'}
-                onClick={openGift}
-              >
-                {T.openGift}
-              </button>
-              <div className="flex flex-col items-center gap-2">
+            {phase === 'ready' && (
+              <div className="flex flex-col items-center gap-5" style={{ pointerEvents: 'none' }}>
                 <button
-                  className="draw-btn ghost"
-                  disabled={phase !== 'ready'}
-                  style={{ padding: '8px 22px', fontSize: 16, pointerEvents: phase === 'ready' ? 'auto' : 'none' }}
-                  onClick={cancelPick}
+                  className="draw-btn gold big"
+                  style={{ pointerEvents: 'auto' }}
+                  onClick={openGift}
                 >
-                  {T.changeBox}
+                  {T.openGift}
                 </button>
-                <p className="max-w-xs text-center text-xs opacity-80">{T.changeBoxHint}</p>
+                <div className="flex flex-col items-center gap-2">
+                  <button
+                    className="draw-btn ghost"
+                    style={{ padding: '8px 22px', fontSize: 16, pointerEvents: 'auto' }}
+                    onClick={cancelPick}
+                  >
+                    {T.changeBox}
+                  </button>
+                  <p className="max-w-xs text-center text-xs opacity-80">{T.changeBoxHint}</p>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 

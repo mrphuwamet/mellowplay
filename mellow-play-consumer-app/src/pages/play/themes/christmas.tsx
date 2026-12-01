@@ -95,12 +95,10 @@ const Santa: React.FC<{ className?: string }> = ({ className }) => (
     <circle cx="130" cy="106" r="8" fill="#ff8fa3" opacity="0.5" />
     <circle cx="100" cy="108" r="7.5" fill="#f4a98c" />
     {/* eyes + brows */}
-    <g className="santa-eyes">
-      <circle cx="84" cy="93" r="4.8" fill="#2b2d42" />
-      <circle cx="116" cy="93" r="4.8" fill="#2b2d42" />
-      <circle cx="85.6" cy="91.4" r="1.5" fill="#fff" />
-      <circle cx="117.6" cy="91.4" r="1.5" fill="#fff" />
-    </g>
+    <circle cx="84" cy="93" r="4.8" fill="#2b2d42" />
+    <circle cx="116" cy="93" r="4.8" fill="#2b2d42" />
+    <circle cx="85.6" cy="91.4" r="1.5" fill="#fff" />
+    <circle cx="117.6" cy="91.4" r="1.5" fill="#fff" />
     <path d="M74 82 Q84 75 94 82" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" />
     <path d="M106 82 Q116 75 126 82" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" />
     {/* mouth + moustache */}

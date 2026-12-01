@@ -1,7 +1,7 @@
 import {
   AdditiveBlending, Bone, CanvasTexture, Color, DirectionalLight, DoubleSide, Euler, Group, HemisphereLight, LinearFilter,
   Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Quaternion,
-  Scene as ThreeScene, Skeleton, SphereGeometry, SRGBColorSpace, Sprite, SpriteMaterial, Texture, TextureLoader,
+  Scene as ThreeScene, Skeleton, SRGBColorSpace, Sprite, SpriteMaterial, Texture, TextureLoader,
   ACESFilmicToneMapping, Vector3, WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -97,7 +97,7 @@ export class Stage3D {
   private skeletons: Skeleton[] = [];
   private character: {
     obj: Object3D; spec: StageProp; shadow: Mesh; baseScale: number; baseY: number; hop: number;
-    bones?: Record<string, Bone>; eyelids: Mesh[]; blinkTimer: number; blinkT: number; doubleBlink: boolean;
+    bones?: Record<string, Bone>;
   } | null = null;
   private props: {
     obj: Object3D; spec: StageProp; shadow: Mesh; baseScale: number; baseY: number;
@@ -115,7 +115,8 @@ export class Stage3D {
   private hero: {
     state: HeroState; obj: Object3D | null; mats: MeshStandardMaterial[]; glow: Sprite; model: number;
     t: number; fromPos: Vector3; fromQuat: Quaternion; fromScale: number;
-    toPos: Vector3; toScale: number; tension: number; tensionTarget: number; pendingTarget: boolean;
+    toPos: Vector3; toScale: number; curPos: Vector3; curScale: number;
+    tension: number; tensionTarget: number; pendingTarget: boolean;
     hitPulse: number; hitDir: 1 | -1; hitBoost: number;
   };
   private heroRect: { left: number; top: number; width: number; height: number } | null = null;
@@ -161,7 +162,7 @@ export class Stage3D {
     const glow = new Sprite(glowMat); glow.visible = false; this.scene.add(glow);
     this.hero = {
       state: 'none', obj: null, mats: [], glow, model: 0, t: 0, fromPos: new Vector3(), fromQuat: new Quaternion(), fromScale: 1,
-      toPos: new Vector3(), toScale: 1, tension: 0, tensionTarget: 0, pendingTarget: false, hitPulse: 0, hitDir: 1, hitBoost: 0,
+      toPos: new Vector3(), toScale: 1, curPos: new Vector3(), curScale: 1, tension: 0, tensionTarget: 0, pendingTarget: false, hitPulse: 0, hitDir: 1, hitBoost: 0,
     };
 
     this.buildStanding();
@@ -337,28 +338,8 @@ export class Stage3D {
     const c = this.cfg.character;
     const { obj, bones: charBones } = this.instantiateOrRig(c.name);
     const shadow = this.makeShadow();
-    const eyelids: Mesh[] = [];
-    if (c.name === 'santa') {
-      const lidGeo = new SphereGeometry(0.047, 10, 8);
-      // Sample Santa's exact peach skin swatch (0.95, 0.64) on christmas-atlas.png so
-      // the eyelids share this.material and match the face lighting seamlessly.
-      const uv = lidGeo.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.95, 0.64);
-      lidGeo.translate(0, -0.042, 0);
-      const headBone = charBones?.head;
-      const headOffset = headBone ? [0.04, 0.55, 0.02] : [0, 0, 0];
-      for (const [ex, ey, ez, ry] of [[-0.058, 0.562, 0.34, -0.32], [0.193, 0.562, 0.34, 0.32]] as const) {
-        const lid = new Mesh(lidGeo, this.material);
-        lid.position.set(ex - headOffset[0], ey - headOffset[1], ez - headOffset[2]);
-        lid.rotation.y = ry;
-        lid.scale.set(1.05, 0.01, 0.55);
-        lid.visible = false;
-        (headBone || obj).add(lid);
-        eyelids.push(lid);
-      }
-    }
     this.scene.add(obj, shadow);
-    this.character = { obj, spec: c, shadow, baseScale: 1, baseY: 0, hop: 0, bones: charBones, eyelids, blinkTimer: rnd(2.0, 4.0), blinkT: 0, doubleBlink: false };
+    this.character = { obj, spec: c, shadow, baseScale: 1, baseY: 0, hop: 0, bones: charBones };
     for (const spec of this.cfg.props) {
       const { obj: o, bones } = this.instantiateOrRig(spec.name);
       const s = this.makeShadow();
@@ -593,6 +574,8 @@ export class Stage3D {
     h.obj = obj; h.mats = mats; h.model = from.model; h.state = 'fly'; h.t = 0;
     h.fromPos.copy(from.pos); h.fromQuat.copy(from.quat); h.fromScale = from.scale;
     this.applyHeroTarget(true);
+    h.curPos.copy(h.toPos);
+    h.curScale = h.toScale;
     (h.glow.material as SpriteMaterial).color.set(from.aura);
     h.glow.visible = true;
   }
@@ -674,7 +657,7 @@ export class Stage3D {
     }
     // After a pause, fallers that went inactive come back on the next browse via populate().
 
-    // standing models: articulated bone animations + blinking + interactive props
+    // standing models: articulated bone animations + interactive props
     if (this.character) {
       const c = this.character;
       const sway = Math.sin(t * 1.05);
@@ -711,30 +694,6 @@ export class Stage3D {
         // Santa waves his raised left arm and swings his right arm naturally.
         b.armL?.rotation.set(Math.cos(t * 2.7) * 0.09, 0, Math.sin(t * 2.7) * 0.18 + cheerEnv * Math.sin(t * 13) * 0.36);
         b.armR?.rotation.set(-Math.sin(t * 1.9) * 0.12 + cheerEnv * Math.sin(t * 11) * 0.42, 0, -0.05 - Math.abs(Math.sin(t * 1.9)) * 0.06 - cheerEnv * 0.28);
-      }
-
-      // Eyelid blink
-      if (c.eyelids.length) {
-        if (c.blinkT > 0) {
-          c.blinkT = Math.max(0, c.blinkT - dt / 0.17);
-          const closed = Math.sin(c.blinkT * Math.PI);
-          for (const lid of c.eyelids) {
-            lid.visible = closed > 0.04;
-            lid.scale.y = Math.max(0.01, closed * 0.88);
-          }
-          if (c.blinkT === 0 && c.doubleBlink) {
-            c.doubleBlink = false;
-            c.blinkTimer = 0.11;
-          }
-        } else {
-          for (const lid of c.eyelids) lid.visible = false;
-          c.blinkTimer -= dt;
-          if (c.blinkTimer <= 0) {
-            c.blinkT = 1;
-            c.doubleBlink = Math.random() < 0.26;
-            c.blinkTimer = rnd(2.6, 5.2);
-          }
-        }
       }
     }
 
@@ -848,6 +807,11 @@ export class Stage3D {
     const h = this.hero;
     if (!h.obj || h.state === 'none') return;
     h.tension += (h.tensionTarget - h.tension) * Math.min(1, dt * (h.tensionTarget > h.tension ? 1.6 : 4));
+    const anchorFollow = this.reduced ? 1 : Math.min(1, dt * 8.5);
+    if (h.state !== 'fly') {
+      h.curPos.lerp(h.toPos, anchorFollow);
+      h.curScale += (h.toScale - h.curScale) * anchorFollow;
+    }
     const k = h.tension;
     const calmQuat = new Quaternion().setFromEuler(new Euler(0.22, -0.4, 0));
     const glow = h.glow;
@@ -856,16 +820,16 @@ export class Stage3D {
       h.t += dt / 0.4;
       const p = clamp(h.t, 0, 1);
       const e = p * p;
-      h.obj.scale.setScalar(h.toScale * (1 - e));
-      h.obj.position.set(h.toPos.x, h.toPos.y + e * h.toScale * 0.5, h.toPos.z);
+      h.obj.scale.setScalar(h.curScale * (1 - e));
+      h.obj.position.set(h.curPos.x, h.curPos.y + e * h.curScale * 0.5, h.curPos.z);
       h.mats.forEach((m) => { m.opacity = 1 - p; });
-      glow.position.set(h.toPos.x, h.toPos.y, h.toPos.z - 0.6);
+      glow.position.set(h.curPos.x, h.curPos.y, h.curPos.z - 0.6);
       (glow.material as SpriteMaterial).opacity *= 1 - p;
       if (p >= 1) this.clearHero();
       return;
     }
 
-    glow.position.set(h.toPos.x, h.toPos.y, h.toPos.z - 0.6);
+    glow.position.set(h.curPos.x, h.curPos.y, h.curPos.z - 0.6);
 
     if (h.state === 'fly') {
       h.t += dt / (this.reduced ? 0.01 : 0.62);
@@ -874,6 +838,9 @@ export class Stage3D {
       h.obj.position.lerpVectors(h.fromPos, h.toPos, e);
       h.obj.quaternion.slerpQuaternions(h.fromQuat, calmQuat, easeOutCubic(p));
       h.obj.scale.setScalar(h.fromScale + (h.toScale - h.fromScale) * e);
+      h.curPos.copy(h.toPos);
+      h.curScale = h.toScale;
+      glow.position.set(h.toPos.x, h.toPos.y, h.toPos.z - 0.6);
       glow.scale.setScalar(h.toScale * 3.4 * p); (glow.material as SpriteMaterial).opacity = 0.35 * p;
       if (p >= 1) h.state = 'idle';
       return;
@@ -886,10 +853,11 @@ export class Stage3D {
       const hitWave = h.hitPulse > 0 ? Math.sin(h.hitPulse * Math.PI * 1.6) * h.hitPulse : 0;
       const shake = k;
       const bob = Math.sin(t * 2.2) * 0.08 * (1 - k);
+      const s = h.curScale;
       h.obj.position.set(
-        h.toPos.x + Math.sin(t * 47) * 0.05 * shake * h.toScale + h.hitDir * hitWave * 0.06 * h.toScale,
-        h.toPos.y + bob * h.toScale + Math.sin(t * 39) * 0.035 * shake * h.toScale + Math.abs(hitWave) * 0.06 * h.toScale,
-        h.toPos.z,
+        h.curPos.x + Math.sin(t * 47) * 0.05 * shake * s + h.hitDir * hitWave * 0.06 * s,
+        h.curPos.y + bob * s + Math.sin(t * 39) * 0.035 * shake * s + Math.abs(hitWave) * 0.06 * s,
+        h.curPos.z,
       );
       const e = new Euler(
         0.22 + Math.sin(t * 31) * 0.09 * shake + hitWave * 0.2,
@@ -899,10 +867,10 @@ export class Stage3D {
       h.obj.quaternion.setFromEuler(e);
       const sy = 1 + Math.sin(t * 20) * 0.035 * shake + 0.05 * k - hitWave * 0.2;
       const sx = (1 + Math.sin(t * 20) * 0.035 * shake + 0.05 * k) / Math.sqrt(Math.max(0.6, sy));
-      h.obj.scale.set(h.toScale * sx, h.toScale * sy, h.toScale * sx);
+      h.obj.scale.set(s * sx, s * sy, s * sx);
       const flicker = 0.12 + 0.62 * k + 0.65 * h.hitBoost + Math.sin(t * 24) * 0.12 * k;
       h.mats.forEach((m) => { m.emissiveIntensity = flicker; });
-      glow.scale.setScalar(h.toScale * (3.4 + 1.6 * k + 0.9 * h.hitBoost + Math.sin(t * 6) * 0.15));
+      glow.scale.setScalar(s * (3.4 + 1.6 * k + 0.9 * h.hitBoost + Math.sin(t * 6) * 0.15));
       (glow.material as SpriteMaterial).opacity = clamp(0.35 + 0.65 * k + 0.4 * h.hitBoost, 0, 1);
       return;
     }
@@ -914,10 +882,11 @@ export class Stage3D {
       let sx: number, sy: number;
       if (p < 0.22) { const q = Math.sin((p / 0.22) * Math.PI * 0.5); sx = 1 + 0.15 * q; sy = 1 - 0.25 * q; }
       else { sx = sy = 1 + easeOutCubic((p - 0.22) / 0.78) * 1.1; }
-      h.obj.scale.set(h.toScale * sx, h.toScale * sy, h.toScale * sx);
+      h.obj.position.copy(h.curPos);
+      h.obj.scale.set(h.curScale * sx, h.curScale * sy, h.curScale * sx);
       const fade = p < 0.22 ? 1 : 1 - (p - 0.22) / 0.78;
       h.mats.forEach((m) => { m.opacity = clamp(fade, 0, 1); m.emissiveIntensity = 1.0 * (1 - p * 0.5); });
-      glow.scale.setScalar(h.toScale * (4.5 + p * 6));
+      glow.scale.setScalar(h.curScale * (4.5 + p * 6));
       (glow.material as SpriteMaterial).opacity = clamp(1 - p * 1.1, 0, 1);
       if (p >= 1) { h.obj.visible = false; glow.visible = false; h.state = 'none'; }
     }
