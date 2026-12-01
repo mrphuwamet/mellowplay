@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { useParams } from 'react-router-dom';
 import './play.css';
 import { Scene, PickInfo } from './scene';
+import type { Stage3D } from './stage3d';
 import { getTheme, DrawTheme } from './themes';
 import { drawApi, toDrawError, newIdempotencyKey, DrawConfig, DrawCategory, DrawResult } from './api';
 
@@ -51,8 +52,12 @@ const PrizeDrawPlay: React.FC = () => {
   const [thanks, setThanks] = useState(false);
   const [shaking, setShaking] = useState(false);
   const [busy, setBusy] = useState(false);
+  // 'loading' while the 3D models download; 'off' = no WebGL / load failed -> the 2D sprites take over.
+  const [mode3d, setMode3d] = useState<'loading' | 'on' | 'off'>('loading');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvas3dRef = useRef<HTMLCanvasElement | null>(null);
+  const stage3dRef = useRef<Stage3D | null>(null);
   const sceneRef = useRef<Scene | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const tokenRef = useRef<string | null>(null);
@@ -146,9 +151,50 @@ const PrizeDrawPlay: React.FC = () => {
     return () => { scene.destroy(); sceneRef.current = null; };
   }, [theme]);
 
-  useEffect(() => { sceneRef.current?.setMode(phase === 'pick' ? 'browse' : 'idle'); }, [phase, theme]);
+  const use3d = mode3d === 'on';
+
+  // ---- the 3D stage (loaded on demand; falls back to the 2D sprites) ----
+  useEffect(() => {
+    let dead = false;
+    let stage: Stage3D | null = null;
+    setMode3d('loading');
+    (async () => {
+      const cfg = theme.stage3d;
+      const canvas = canvas3dRef.current;
+      try {
+        const mod = await import('./stage3d');
+        if (!cfg || !canvas || !mod.Stage3D.supported()) throw new Error('3d unavailable');
+        const created = await Promise.race([
+          mod.Stage3D.create(canvas, cfg, { reducedMotion: prefersReducedMotion() }),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('3d load timeout')), 20000)),
+        ]);
+        if (dead) { created.destroy(); return; }
+        stage = created;
+        stage.onPick = (p) => pickHandler.current({ x: p.x, y: p.y, size: 0, paletteIndex: p.model });
+        stage.start();
+        stage3dRef.current = stage;
+        // Dev only: lets a test read draw calls / triangles.
+        if (import.meta.env.DEV) (window as any).__stage3d = stage;
+        setMode3d('on');
+      } catch {
+        if (!dead) setMode3d('off');
+      }
+    })();
+    return () => { dead = true; stage?.destroy(); stage3dRef.current = null; };
+  }, [theme]);
+
+  useEffect(() => {
+    sceneRef.current?.setMode(phase === 'pick' && mode3d === 'off' ? 'browse' : 'idle');
+    const stage = stage3dRef.current;
+    if (stage) {
+      stage.setMode(phase === 'pick' ? 'browse' : 'idle');
+      if (phase !== 'pick' && phase !== 'ready' && phase !== 'opening' && phase !== 'reveal') stage.clearHero();
+    }
+  }, [phase, theme, mode3d]);
 
   const stageCentre = useCallback(() => {
+    const c3 = stage3dRef.current?.heroCentre();
+    if (c3) return c3;
     const r = stageRef.current?.getBoundingClientRect();
     return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
   }, []);
@@ -161,13 +207,16 @@ const PrizeDrawPlay: React.FC = () => {
       const c = stageCentre();
       scene.setAura(c.x, c.y, phase === 'opening' ? 1 : 0.22);
     } else scene.setAura(0, 0, 0);
-  }, [phase, theme, stageCentre]);
+    stage3dRef.current?.setTension(phase === 'opening' ? 1 : 0);
+  }, [phase, theme, stageCentre, mode3d]);
 
   // The reveal: burst shortly after the box pops, shake the screen for the big one.
   useEffect(() => {
     if (phase !== 'reveal' || !result) return;
     const tier = result.prize.tier;
     const c = stageCentre();
+    stage3dRef.current?.popHero();
+    stage3dRef.current?.cheer();
     const t1 = setTimeout(() => sceneRef.current?.burst(c.x, c.y, tier), 160);
     let t2: ReturnType<typeof setTimeout> | undefined;
     if (tier === 'SPECIAL' && !prefersReducedMotion()) {
@@ -179,7 +228,7 @@ const PrizeDrawPlay: React.FC = () => {
 
   // The tapped gift glides from where it was caught to the middle of the screen.
   useLayoutEffect(() => {
-    if (phase !== 'ready' || !picked || !stageRef.current || prefersReducedMotion()) return;
+    if (phase !== 'ready' || !picked || !stageRef.current || prefersReducedMotion() || stage3dRef.current) return;
     const el = stageRef.current;
     const r = el.getBoundingClientRect();
     const dx = picked.x - (r.left + r.width / 2);
@@ -193,6 +242,20 @@ const PrizeDrawPlay: React.FC = () => {
     // Only when a gift is newly picked, not when the phase flips ready ↔ opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked]);
+
+  // 3D: the centre-stage gift rests where the (invisible) DOM anchor sits, so the
+  // Open button's layout is identical with or without WebGL.
+  useLayoutEffect(() => {
+    const stage = stage3dRef.current;
+    if (!stage || (phase !== 'ready' && phase !== 'opening') || !stageRef.current) return;
+    const apply = () => {
+      const r = stageRef.current?.getBoundingClientRect();
+      if (r) stage.setHeroRect({ left: r.left, top: r.top, width: r.width, height: r.height });
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    return () => window.removeEventListener('resize', apply);
+  }, [phase, picked, mode3d]);
 
   // ---- gameplay ---------------------------------------------------------
   pickHandler.current = (info) => {
@@ -290,7 +353,7 @@ const PrizeDrawPlay: React.FC = () => {
 
   const message = (text: string, retry?: boolean) => (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center">
-      <Santa className="w-36 draw-bob" />
+      {!use3d && <Santa className="w-36 draw-bob" />}
       <p className="text-xl font-bold drop-shadow">{text}</p>
       {retry && <button className="draw-btn" onClick={() => window.location.reload()}>ลองใหม่</button>}
     </div>
@@ -299,9 +362,15 @@ const PrizeDrawPlay: React.FC = () => {
   return (
     <div className={`draw-root ${shaking ? 'screen-shake' : ''}`} style={{ background: theme.background }}>
       <div className="draw-layer" style={{ pointerEvents: 'none' }}><theme.Backdrop /></div>
-      <canvas ref={canvasRef} className="draw-layer" />
+      <canvas ref={canvas3dRef} className="draw-layer" style={{ display: mode3d === 'off' ? 'none' : undefined }} />
+      <canvas ref={canvasRef} className="draw-layer" style={{ pointerEvents: use3d ? 'none' : undefined }} />
 
       <div className="draw-ui">
+        {phase !== 'boot' && mode3d === 'loading' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3" style={{ pointerEvents: 'none' }}>
+            <div className="draw-spinner" />
+          </div>
+        )}
         {phase === 'boot' && (
           <div className="absolute inset-0 flex items-center justify-center" style={{ pointerEvents: 'none' }}>
             <div className="draw-spinner" />
@@ -313,7 +382,7 @@ const PrizeDrawPlay: React.FC = () => {
 
         {phase === 'pin' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6">
-            <Santa className="w-32 draw-bob" />
+            {!use3d && <Santa className="w-32 draw-bob" />}
             <div className="draw-card w-full max-w-xs p-6 text-center">
               <p className="text-xl font-bold mb-4">{T.pinTitle}</p>
               <input
@@ -331,7 +400,7 @@ const PrizeDrawPlay: React.FC = () => {
         {phase === 'categories' && config && (
           <div className="absolute inset-0 overflow-y-auto" style={{ pointerEvents: 'auto' }}>
             <div className="mx-auto flex min-h-full w-full max-w-md flex-col items-center gap-4 px-5 py-8">
-              <Santa className="w-32 draw-bob" />
+              {!use3d && <Santa className="w-32 draw-bob" />}
               <h1 className="text-center text-3xl font-extrabold drop-shadow">{title}</h1>
               <p className="text-center opacity-90">{thanks ? T.thanks : T.subtitle}</p>
               <input
@@ -362,18 +431,22 @@ const PrizeDrawPlay: React.FC = () => {
                 disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
             </div>
             <p className="absolute left-0 right-0 top-16 text-center text-lg font-bold drop-shadow" style={{ pointerEvents: 'none' }}>{T.pickGift}</p>
-            <Santa className="absolute bottom-0 left-2 w-28 draw-bob" />
+            {!use3d && <Santa className="absolute bottom-0 left-2 w-28 draw-bob" />}
           </>
         )}
 
         {(phase === 'ready' || phase === 'opening') && picked && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-8 px-5">
             <div ref={stageRef} className="relative" style={{ width: 'min(62vw, 300px)', aspectRatio: '1 / 1', willChange: 'transform' }}>
-              <div className={`absolute stage-glow ${phase === 'opening' ? 'build' : 'calm'}`}
-                style={{ inset: '-40%', borderRadius: '50%', willChange: 'transform, opacity', pointerEvents: 'none' }} />
-              <img src={giftSrc} alt="" draggable={false}
-                className={`relative h-full w-full ${phase === 'opening' ? 'gift-shake' : 'gift-idle'}`}
-                style={{ willChange: 'transform' }} />
+              {!use3d && (
+                <>
+                  <div className={`absolute stage-glow ${phase === 'opening' ? 'build' : 'calm'}`}
+                    style={{ inset: '-40%', borderRadius: '50%', willChange: 'transform, opacity', pointerEvents: 'none' }} />
+                  <img src={giftSrc} alt="" draggable={false}
+                    className={`relative h-full w-full ${phase === 'opening' ? 'gift-shake' : 'gift-idle'}`}
+                    style={{ willChange: 'transform' }} />
+                </>
+              )}
             </div>
             {notice && <p className="max-w-xs rounded-2xl bg-black/30 px-4 py-2 text-center text-sm font-semibold">{notice}</p>}
             <button className="draw-btn gold big" disabled={phase === 'opening'} onClick={openGift}>
@@ -385,11 +458,13 @@ const PrizeDrawPlay: React.FC = () => {
         {phase === 'reveal' && result && (
           <>
             {special && <div className="prize-rays" />}
-            <div className="absolute inset-0 flex items-center justify-center" style={{ pointerEvents: 'none' }}>
-              <div ref={stageRef} className="gift-pop" style={{ width: 'min(50vw, 240px)', aspectRatio: '1 / 1' }}>
-                <img src={giftSrc} alt="" draggable={false} className="h-full w-full" />
+            {!use3d && (
+              <div className="absolute inset-0 flex items-center justify-center" style={{ pointerEvents: 'none' }}>
+                <div ref={stageRef} className="gift-pop" style={{ width: 'min(50vw, 240px)', aspectRatio: '1 / 1' }}>
+                  <img src={giftSrc} alt="" draggable={false} className="h-full w-full" />
+                </div>
               </div>
-            </div>
+            )}
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-5" style={{ pointerEvents: 'none' }}>
               <div className={`prize-card card-in w-full max-w-sm text-center ${special ? 'special' : ''}`}>
                 {special && <div className="-mt-9 mb-3 flex justify-center"><span className="prize-badge text-lg">★ {T.special} ★</span></div>}
@@ -417,7 +492,7 @@ const PrizeDrawPlay: React.FC = () => {
 
         {phase === 'exhausted' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center">
-            <Santa className="w-36 draw-bob" />
+            {!use3d && <Santa className="w-36 draw-bob" />}
             <p className="text-xl font-bold drop-shadow">{T.allClaimed}</p>
             <div className="flex flex-wrap justify-center gap-3">
               <button className="draw-btn gold" disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>

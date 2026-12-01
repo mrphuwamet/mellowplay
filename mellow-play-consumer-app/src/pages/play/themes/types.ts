@@ -29,6 +29,35 @@ export interface DrawThemeText {
   thanks: string;
 }
 
+/** A standing model placed on the ground, positioned in screen fractions so it fits any device. */
+export interface StageProp {
+  /** Node name inside the theme's GLB. */
+  name: string;
+  /** Horizontal centre and where its feet land, as fractions of the screen (0-1). */
+  x: number;
+  feet: number;
+  /** Height as a fraction of screen height. */
+  height: number;
+  /** Depth: larger = nearer the camera. */
+  z: number;
+  /** Yaw in radians (positive turns it toward screen-right). */
+  rotY: number;
+  /** Hidden when width / height is below this (e.g. portrait phones, where it would crowd the UI). */
+  minAspect?: number;
+}
+
+/** Optional 3D presentation. Without it (or without WebGL) the 2D sprites are used. */
+export interface Stage3DConfig {
+  modelUrl: string;
+  /** Gradient-palette texture the models are UV-mapped to. */
+  atlasUrl: string;
+  /** GLB node names of the boxes that fall and can be caught. */
+  gifts: string[];
+  character: StageProp;
+  props: StageProp[];
+  light: { sky: number; ground: number; key: number; rim: number };
+}
+
 /**
  * Everything that makes one event look different from another. The game logic
  * and the canvas engine know nothing about Christmas — they only read this —
@@ -46,5 +75,6 @@ export interface DrawTheme {
   palettes: GiftPalette[];
   paintGift(ctx: CanvasRenderingContext2D, size: number, palette: GiftPalette): void;
   Character: React.FC<{ className?: string }>;
+  stage3d?: Stage3DConfig;
   text: DrawThemeText;
 }

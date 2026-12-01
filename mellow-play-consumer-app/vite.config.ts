@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react'
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // The 3D models for the prize draw are imported as URLs (hashed, cacheable).
+  assetsInclude: ['**/*.glb'],
   build: {
     // Vite's default target ('modules') is Safari 14, which is not a safe
     // floor for this audience: parents open links on whatever iPhone they

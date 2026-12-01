@@ -151,8 +151,9 @@ export class Scene {
   setMode(mode: SceneMode) {
     if (mode === this.mode) return;
     this.mode = mode;
-    // Coming back to browsing: a fresh shower from the top, not gifts frozen mid-air.
-    if (mode === 'browse') this.initGifts(true);
+    // Coming back to browsing: gifts spread across the screen (they fade in), so one is
+    // catchable straight away instead of the whole shower still waiting above the top edge.
+    if (mode === 'browse') this.initGifts(false);
   }
 
   /** Data-URL of a gift sprite, for the DOM element that takes over at the centre. */

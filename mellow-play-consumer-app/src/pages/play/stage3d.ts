@@ -1,0 +1,542 @@
+import {
+  AdditiveBlending, CanvasTexture, Color, DirectionalLight, DoubleSide, Euler, HemisphereLight, LinearFilter,
+  Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Quaternion,
+  Scene as ThreeScene, SRGBColorSpace, Sprite, SpriteMaterial, Texture, TextureLoader, ACESFilmicToneMapping,
+  Vector3, WebGLRenderer,
+} from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { Stage3DConfig, StageProp } from './themes/types';
+
+/**
+ * The game's 3D layer (Three.js): the falling gift boxes, the centre-stage gift,
+ * Santa and the set dressing, all from the theme's GLB.
+ *
+ * Sparkles, snow, confetti and fireworks are NOT drawn here; they stay on the 2D
+ * overlay canvas (scene.ts), which already runs well and sits in front of this.
+ *
+ * Tablet budget, since this runs for hours on iPads:
+ *  - one shared geometry and one shared material for every gift (clones share
+ *    both); only the single centre-stage gift gets its own material, because
+ *    that is the one whose glow and fade are animated;
+ *  - ~70k triangles in the whole scene, no shadow maps (soft blob shadows are
+ *    flat textured quads), no post-processing;
+ *  - taps are hit-tested by projecting each gift to the screen, not by ray-casting
+ *    triangles;
+ *  - the pixel ratio is capped and steps itself down if frames run long;
+ *  - the loop stops while the tab is hidden and destroy() disposes everything.
+ */
+
+export interface Pick3D { x: number; y: number; model: number }
+export type StageMode = 'browse' | 'idle';
+
+const FOV = 36;
+const CAM_Z = 14.5;
+const TAN = Math.tan((FOV / 2) * Math.PI / 180);
+
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const easeOutBack = (t: number) => { const c1 = 1.5, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
+interface Faller {
+  obj: Object3D; model: number; size: number; baseX: number; z: number;
+  vy: number; sway: number; swayRate: number; phase: number; spin: number; tilt: number; live: boolean;
+}
+
+type HeroState = 'none' | 'fly' | 'idle' | 'pop';
+
+export class Stage3D {
+  static supported(): boolean {
+    try {
+      const c = document.createElement('canvas');
+      return !!(c.getContext('webgl2') || c.getContext('webgl'));
+    } catch { return false; }
+  }
+
+  static async create(canvas: HTMLCanvasElement, cfg: Stage3DConfig, opts: { reducedMotion?: boolean } = {}): Promise<Stage3D> {
+    const [gltf, atlas] = await Promise.all([
+      new GLTFLoader().loadAsync(cfg.modelUrl),
+      new TextureLoader().loadAsync(cfg.atlasUrl),
+    ]);
+    return new Stage3D(canvas, cfg, gltf.scene, atlas, !!opts.reducedMotion);
+  }
+
+  onPick: ((p: Pick3D) => void) | null = null;
+
+  private renderer: WebGLRenderer;
+  private scene = new ThreeScene();
+  private camera = new PerspectiveCamera(FOV, 1, 0.1, 80);
+  private cfg: Stage3DConfig;
+  private source: Object3D;
+  private atlas: Texture;
+  private material: MeshStandardMaterial;
+  private w = 1;
+  private h = 1;
+  private raf = 0;
+  private last = 0;
+  private clock = 0;
+  private running = false;
+  private destroyed = false;
+  private reduced: boolean;
+  private slow = 0;
+
+  // falling gifts
+  private fallers: Faller[] = [];
+  private mode: StageMode = 'idle';
+  private fallScale = 0;
+
+  // standing models
+  private character: { obj: Object3D; spec: StageProp; shadow: Mesh; baseScale: number; baseY: number; hop: number } | null = null;
+  private props: { obj: Object3D; spec: StageProp; shadow: Mesh }[] = [];
+  private shadowTex: CanvasTexture;
+  private glowTex: CanvasTexture;
+
+  // the gift at centre stage
+  private hero: {
+    state: HeroState; obj: Object3D | null; mats: MeshStandardMaterial[]; glow: Sprite; model: number;
+    t: number; fromPos: Vector3; fromQuat: Quaternion; fromScale: number;
+    toPos: Vector3; toScale: number; tension: number; tensionTarget: number; pendingTarget: boolean;
+  };
+  private heroRect: { left: number; top: number; width: number; height: number } | null = null;
+  private pendingFrom: { pos: Vector3; quat: Quaternion; scale: number; model: number } | null = null;
+
+  private constructor(canvas: HTMLCanvasElement, cfg: Stage3DConfig, source: Object3D, atlas: Texture, reduced: boolean) {
+    this.canvas = canvas;
+    this.cfg = cfg;
+    this.source = source;
+    this.reduced = reduced;
+
+    this.renderer = new WebGLRenderer({ canvas, antialias: (window.devicePixelRatio || 1) < 2, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+    // The palette is read as flat swatches: no mip-maps, or neighbouring colours bleed together.
+    atlas.colorSpace = SRGBColorSpace;
+    atlas.generateMipmaps = false;
+    atlas.minFilter = LinearFilter;
+    atlas.magFilter = LinearFilter;
+    this.atlas = atlas;
+    this.material = new MeshStandardMaterial({ map: atlas, roughness: 0.5, metalness: 0.02 });
+
+    // lights: soft sky/ground fill, a warm key, and a cool rim so shapes pop off the dark sky
+    this.scene.add(new HemisphereLight(cfg.light.sky, cfg.light.ground, 1.05));
+    const key = new DirectionalLight(cfg.light.key, 2.3); key.position.set(3.5, 6, 6); this.scene.add(key);
+    const rim = new DirectionalLight(cfg.light.rim, 1.4); rim.position.set(-5, 3, -4); this.scene.add(rim);
+
+    this.camera.position.set(0, 0, CAM_Z);
+    this.camera.lookAt(0, 0, 0);
+
+    this.shadowTex = this.radialTexture([[0, 'rgba(0,0,0,0.55)'], [0.6, 'rgba(0,0,0,0.18)'], [1, 'rgba(0,0,0,0)']]);
+    this.glowTex = this.radialTexture([[0, 'rgba(255,248,200,1)'], [0.3, 'rgba(255,214,110,0.55)'], [1, 'rgba(255,200,80,0)']]);
+
+    const glowMat = new SpriteMaterial({ map: this.glowTex, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
+    const glow = new Sprite(glowMat); glow.visible = false; this.scene.add(glow);
+    this.hero = {
+      state: 'none', obj: null, mats: [], glow, model: 0, t: 0, fromPos: new Vector3(), fromQuat: new Quaternion(), fromScale: 1,
+      toPos: new Vector3(), toScale: 1, tension: 0, tensionTarget: 0, pendingTarget: false,
+    };
+
+    this.buildStanding();
+    this.resize();
+
+    window.addEventListener('resize', this.onResize);
+    document.addEventListener('visibilitychange', this.onVisibility);
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+  }
+  private canvas: HTMLCanvasElement;
+
+  // ---- public ---------------------------------------------------------
+
+  start() {
+    if (this.running || this.destroyed) return;
+    this.running = true;
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  setMode(mode: StageMode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    // Spread across the screen (not stacked above it) so a gift is catchable straight away;
+    // the fade-in hides the pop.
+    if (mode === 'browse') { this.clearHero(); this.populate(false); }
+  }
+
+  /** Tell the stage where, on screen, the centre-stage gift should rest (the DOM anchor's rect). */
+  setHeroRect(rect: { left: number; top: number; width: number; height: number }) {
+    this.heroRect = rect;
+    this.hero.pendingTarget = true;
+    if (this.pendingFrom) this.beginFly();
+    else if (this.hero.obj) this.applyHeroTarget(false);
+  }
+
+  /** 0 = calm, 1 = shaking hard with light leaking out. */
+  setTension(k: number) { this.hero.tensionTarget = k; }
+
+  /** The box bursts open. */
+  popHero() {
+    const h = this.hero;
+    if (!h.obj || h.state === 'pop') return;
+    h.state = 'pop'; h.t = 0;
+    h.mats.forEach((m) => { m.transparent = true; });
+  }
+
+  clearHero() {
+    const h = this.hero;
+    if (h.obj) { this.scene.remove(h.obj); h.mats.forEach((m) => m.dispose()); }
+    h.obj = null; h.mats = []; h.state = 'none'; h.glow.visible = false; h.tension = 0; h.tensionTarget = 0;
+    this.pendingFrom = null;
+  }
+
+  /** Draw calls and triangles for the last frame — for checking the budget. */
+  stats() { const r = this.renderer.info.render; return { calls: r.calls, triangles: r.triangles }; }
+
+  /** Santa celebrates. */
+  cheer() { if (this.character) this.character.hop = 1; }
+
+  /** Viewport px of the centre-stage gift (for aiming sparkles and bursts at it). */
+  heroCentre(): { x: number; y: number } | null {
+    if (!this.heroRect) return null;
+    return { x: this.heroRect.left + this.heroRect.width / 2, y: this.heroRect.top + this.heroRect.height / 2 };
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener('resize', this.onResize);
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.onPick = null;
+    this.clearHero();
+    this.scene.traverse((o) => {
+      const m = o as Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as Material | Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose()); else mat?.dispose();
+    });
+    this.material.dispose(); this.atlas.dispose(); this.shadowTex.dispose(); this.glowTex.dispose();
+    // No forceContextLoss(): React may hand the same <canvas> to the next stage, and a
+    // forcibly lost context cannot be reused.
+    this.renderer.dispose();
+  }
+
+  // ---- geometry helpers -------------------------------------------------
+
+  private visibleH(z: number) { return 2 * (CAM_Z - z) * TAN; }
+  private visibleW(z: number) { return this.visibleH(z) * (this.w / this.h); }
+  private unitsPerPx(z: number) { return this.visibleH(z) / this.h; }
+
+  /** The point on the plane at depth z that appears at screen (px, py). */
+  private screenToWorld(px: number, py: number, z: number, out = new Vector3()) {
+    const u = this.unitsPerPx(z);
+    return out.set((px - this.w / 2) * u, -(py - this.h / 2) * u, z);
+  }
+
+  private worldToScreen(v: Vector3) {
+    const p = v.clone().project(this.camera);
+    return { x: (p.x * 0.5 + 0.5) * this.w, y: (-p.y * 0.5 + 0.5) * this.h };
+  }
+
+  private radialTexture(stops: [number, string][]): CanvasTexture {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d')!;
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    stops.forEach(([o, col]) => grad.addColorStop(o, col));
+    g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+    const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace;
+    return t;
+  }
+
+  /** A shared-geometry, shared-material instance of a GLB node. */
+  private instance(name: string): Object3D {
+    const node = this.source.getObjectByName(name);
+    if (!node) throw new Error(`3D model missing node "${name}"`);
+    const o = node.clone(true);
+    o.traverse((m) => { if ((m as Mesh).isMesh) (m as Mesh).material = this.material; });
+    return o;
+  }
+
+  private makeShadow(): Mesh {
+    const m = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, side: DoubleSide }));
+    m.rotation.x = -Math.PI / 2;
+    return m;
+  }
+
+  // ---- scenery ----------------------------------------------------------
+
+  private buildStanding() {
+    const c = this.cfg.character;
+    const obj = this.instance(c.name);
+    const shadow = this.makeShadow();
+    this.scene.add(obj, shadow);
+    this.character = { obj, spec: c, shadow, baseScale: 1, baseY: 0, hop: 0 };
+    for (const spec of this.cfg.props) {
+      const o = this.instance(spec.name);
+      const s = this.makeShadow();
+      this.scene.add(o, s);
+      this.props.push({ obj: o, spec, shadow: s });
+    }
+  }
+
+  private place(obj: Object3D, shadow: Mesh, spec: StageProp) {
+    const aspect = this.w / this.h;
+    const show = !spec.minAspect || aspect >= spec.minAspect;
+    obj.visible = shadow.visible = show;
+    if (!show) return { scale: 1, y: 0 };
+    // A touch smaller in portrait so the character never swallows the UI.
+    const fit = aspect < 1 ? Math.max(0.7, aspect) : 1;
+    const hPx = spec.height * this.h * fit;
+    const scale = hPx * this.unitsPerPx(spec.z);
+    // On narrow screens pull edge-hugging models inward so nothing is clipped.
+    const inward = aspect < 1 ? (1 - aspect) * 0.14 : 0;
+    const fx = spec.x < 0.5 ? spec.x + inward : spec.x - inward;
+    const feet = this.screenToWorld(fx * this.w, spec.feet * this.h, spec.z);
+    obj.position.copy(feet);
+    obj.scale.setScalar(scale);
+    obj.rotation.y = spec.rotY;
+    shadow.position.set(feet.x, feet.y + 0.02, feet.z);
+    shadow.scale.set(scale * 0.75, scale * 0.3, 1);
+    return { scale, y: feet.y };
+  }
+
+  private layoutStanding() {
+    if (this.character) {
+      const r = this.place(this.character.obj, this.character.shadow, this.character.spec);
+      this.character.baseScale = r.scale; this.character.baseY = r.y;
+    }
+    this.props.forEach((p) => this.place(p.obj, p.shadow, p.spec));
+  }
+
+  // ---- falling gifts ------------------------------------------------------
+
+  private giftBase() {
+    const vh = this.visibleH(0);
+    return clamp(0.115 * vh, 0.8, 1.6) * Math.min(1, this.visibleW(0) / 6);
+  }
+
+  private populate(fromTop: boolean) {
+    const n = clamp(Math.round(this.w / 130), 5, 10);
+    while (this.fallers.length < n) {
+      const idx = this.fallers.length;
+      const model = idx % this.cfg.gifts.length;
+      const obj = this.instance(this.cfg.gifts[model]);
+      this.scene.add(obj);
+      this.fallers.push({ obj, model, size: 1, baseX: 0, z: 0, vy: 0, sway: 0, swayRate: 1, phase: 0, spin: 0, tilt: 0, live: false });
+    }
+    // Remove extras on shrink.
+    while (this.fallers.length > n) { const f = this.fallers.pop()!; this.scene.remove(f.obj); }
+    this.fallers.forEach((f, i) => this.spawn(f, fromTop ? this.visibleH(0) / 2 + 0.5 + (i / n) * this.visibleH(0) * 1.1 : null));
+  }
+
+  private spawn(f: Faller, y: number | null) {
+    f.z = rnd(-2.6, 1.6);
+    f.size = this.giftBase() * rnd(0.85, 1.25);
+    const halfW = this.visibleW(f.z) / 2 - f.size * 0.7;
+    f.baseX = rnd(-Math.max(halfW, 0.2), Math.max(halfW, 0.2));
+    f.vy = rnd(0.55, 1.15) * (this.visibleH(0) / 9.4);
+    f.sway = rnd(0.12, 0.4); f.swayRate = rnd(0.7, 1.4); f.phase = rnd(0, 6.28);
+    f.spin = rnd(-0.7, 0.7); f.tilt = rnd(0.2, 0.5);
+    const topY = this.visibleH(f.z) / 2 + f.size;
+    const startY = y === null ? rnd(-this.visibleH(f.z) / 2, topY) : y;
+    f.obj.position.set(f.baseX, startY, f.z);
+    f.obj.rotation.set(rnd(0, 1), rnd(0, 6.28), 0);
+    f.obj.visible = true;
+    f.live = true;
+  }
+
+  // ---- input ----------------------------------------------------------------
+
+  private onPointerDown = (e: PointerEvent) => {
+    if (this.mode !== 'browse' || !this.onPick || this.fallScale < 0.5) return;
+    // Nearest to the camera first.
+    const order = this.fallers.filter((f) => f.live).sort((a, b) => b.z - a.z);
+    for (const f of order) {
+      const s = this.worldToScreen(f.obj.position);
+      const rPx = Math.max((f.size * 0.62) / this.unitsPerPx(f.z), 40); // a fat-finger minimum
+      if (Math.hypot(e.clientX - s.x, e.clientY - s.y) <= rPx) {
+        f.live = false; f.obj.visible = false;
+        this.pendingFrom = { pos: f.obj.position.clone(), quat: f.obj.quaternion.clone(), scale: f.size, model: f.model };
+        if (this.heroRect) this.beginFly();
+        this.onPick({ x: s.x, y: s.y, model: f.model });
+        return;
+      }
+    }
+  };
+
+  // ---- hero -------------------------------------------------------------------
+
+  private beginFly() {
+    const from = this.pendingFrom;
+    if (!from || !this.heroRect) return;
+    this.pendingFrom = null;
+    const h = this.hero;
+    this.clearHero();
+    const obj = this.instance(this.cfg.gifts[from.model]);
+    // The centre-stage gift owns its materials so it can glow and fade on its own.
+    const mats: MeshStandardMaterial[] = [];
+    obj.traverse((m) => {
+      if ((m as Mesh).isMesh) {
+        const mm = this.material.clone();
+        mm.emissive = new Color(0xffffff); mm.emissiveMap = this.atlas; mm.emissiveIntensity = 0;
+        (m as Mesh).material = mm; mats.push(mm);
+      }
+    });
+    obj.position.copy(from.pos); obj.quaternion.copy(from.quat); obj.scale.setScalar(from.scale);
+    this.scene.add(obj);
+    h.obj = obj; h.mats = mats; h.model = from.model; h.state = 'fly'; h.t = 0;
+    h.fromPos.copy(from.pos); h.fromQuat.copy(from.quat); h.fromScale = from.scale;
+    this.applyHeroTarget(true);
+    h.glow.visible = true;
+  }
+
+  private applyHeroTarget(initial: boolean) {
+    const r = this.heroRect, h = this.hero;
+    if (!r) return;
+    const z = 3.2;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    h.toPos = this.screenToWorld(cx, cy, z);
+    h.toScale = (Math.min(r.width, r.height) * this.unitsPerPx(z)) * 1.0;
+    if (!initial && h.obj && h.state !== 'fly') { /* re-anchored after a resize: snapped in the frame loop */ }
+  }
+
+  // ---- loop ---------------------------------------------------------------------
+
+  private onResize = () => this.resize();
+
+  private onVisibility = () => {
+    if (document.hidden) { this.running = false; cancelAnimationFrame(this.raf); }
+    else if (!this.destroyed) { this.running = false; this.start(); }
+  };
+
+  private resize() {
+    this.w = window.innerWidth; this.h = window.innerHeight;
+    this.renderer.setSize(this.w, this.h, false);
+    this.canvas.style.width = this.w + 'px'; this.canvas.style.height = this.h + 'px';
+    this.camera.aspect = this.w / this.h;
+    this.camera.updateProjectionMatrix();
+    this.layoutStanding();
+    if (this.fallers.length) this.populate(false);
+    if (this.hero.obj) this.applyHeroTarget(false);
+  }
+
+  private frame = (now: number) => {
+    if (!this.running || this.destroyed) return;
+    let dt = (now - this.last) / 1000;
+    this.last = now;
+    if (dt > 0.05) dt = 0.05;
+
+    // If frames keep running long, trade sharpness for smoothness.
+    if (dt > 0.026) {
+      if (++this.slow > 60) {
+        const pr = this.renderer.getPixelRatio();
+        if (pr > 1) this.renderer.setPixelRatio(Math.max(1, pr * 0.8));
+        this.slow = 0;
+      }
+    } else if (this.slow > 0) this.slow--;
+
+    this.clock += dt;
+    this.update(dt);
+    this.renderer.render(this.scene, this.camera);
+    this.raf = requestAnimationFrame(this.frame);
+  };
+
+  private update(dt: number) {
+    const t = this.clock;
+
+    // gifts fade in/out with the mode
+    const target = this.mode === 'browse' ? 1 : 0;
+    this.fallScale += (target - this.fallScale) * Math.min(1, dt * 7);
+    if (Math.abs(target - this.fallScale) < 0.005) this.fallScale = target;
+    const showFall = this.fallScale > 0.01;
+    for (const f of this.fallers) {
+      if (!showFall || !f.live) { if (!f.live) continue; f.obj.visible = false; continue; }
+      f.obj.visible = true;
+      f.phase += dt * f.swayRate;
+      f.obj.position.y -= f.vy * dt;
+      f.obj.position.x = f.baseX + Math.sin(f.phase) * f.sway;
+      f.obj.rotation.y += f.spin * dt;
+      f.obj.rotation.x = 0.35 + Math.sin(f.phase * 1.3) * f.tilt;
+      f.obj.rotation.z = Math.sin(f.phase * 0.8) * 0.2;
+      f.obj.scale.setScalar(f.size * easeOutCubic(this.fallScale));
+      if (f.obj.position.y < -this.visibleH(f.z) / 2 - f.size) {
+        if (this.mode === 'browse') this.spawn(f, this.visibleH(f.z) / 2 + f.size);
+        else f.live = false;
+      }
+    }
+    // After a pause, fallers that went inactive come back on the next browse via populate().
+
+    // standing models: gentle idle life
+    if (this.character) {
+      const c = this.character;
+      const breathe = 1 + Math.sin(t * 2) * 0.012;
+      let hop = 0;
+      if (c.hop > 0) { c.hop = Math.max(0, c.hop - dt / 1.4); hop = Math.abs(Math.sin((1 - c.hop) * Math.PI * 3)) * 0.35 * c.hop * c.baseScale; }
+      c.obj.scale.set(c.baseScale, c.baseScale * breathe, c.baseScale);
+      c.obj.position.y = c.baseY + hop;
+      c.obj.rotation.y = c.spec.rotY + Math.sin(t * 1.1) * 0.09 + (c.hop > 0 ? Math.sin(t * 14) * 0.12 * c.hop : 0);
+    }
+    this.props.forEach((p, i) => { if (p.obj.visible) p.obj.rotation.y = p.spec.rotY + Math.sin(t * 0.6 + i) * 0.05; });
+
+    this.updateHero(dt, t);
+  }
+
+  private updateHero(dt: number, t: number) {
+    const h = this.hero;
+    if (!h.obj || h.state === 'none') return;
+    h.tension += (h.tensionTarget - h.tension) * Math.min(1, dt * (h.tensionTarget > h.tension ? 1.6 : 4));
+    const k = h.tension;
+    const calmQuat = new Quaternion().setFromEuler(new Euler(0.22, -0.4, 0));
+    const glow = h.glow;
+    glow.position.set(h.toPos.x, h.toPos.y, h.toPos.z - 0.6);
+
+    if (h.state === 'fly') {
+      h.t += dt / (this.reduced ? 0.01 : 0.62);
+      const p = clamp(h.t, 0, 1);
+      const e = easeOutBack(p);
+      h.obj.position.lerpVectors(h.fromPos, h.toPos, e);
+      h.obj.quaternion.slerpQuaternions(h.fromQuat, calmQuat, easeOutCubic(p));
+      h.obj.scale.setScalar(h.fromScale + (h.toScale - h.fromScale) * e);
+      glow.scale.setScalar(h.toScale * 3.4 * p); (glow.material as SpriteMaterial).opacity = 0.35 * p;
+      if (p >= 1) h.state = 'idle';
+      return;
+    }
+
+    if (h.state === 'idle') {
+      // Calm: a gentle float. Tension: a growing shake with light leaking out.
+      const shake = k;
+      const bob = Math.sin(t * 2.2) * 0.08 * (1 - k);
+      h.obj.position.set(
+        h.toPos.x + Math.sin(t * 47) * 0.05 * shake * h.toScale,
+        h.toPos.y + bob * h.toScale + Math.sin(t * 39) * 0.035 * shake * h.toScale,
+        h.toPos.z,
+      );
+      const e = new Euler(0.22 + Math.sin(t * 31) * 0.09 * shake, -0.4 + Math.sin(t * 1.6) * 0.25 * (1 - k) + Math.sin(t * 25) * 0.1 * shake, Math.sin(t * 2.2) * 0.07 * (1 - k) + Math.sin(t * 38) * 0.16 * shake);
+      h.obj.quaternion.setFromEuler(e);
+      h.obj.scale.setScalar(h.toScale * (1 + Math.sin(t * 20) * 0.035 * shake + 0.05 * k));
+      const flicker = 0.12 + 0.62 * k + Math.sin(t * 24) * 0.12 * k;
+      h.mats.forEach((m) => { m.emissiveIntensity = flicker; });
+      glow.scale.setScalar(h.toScale * (3.4 + 1.6 * k + Math.sin(t * 6) * 0.15));
+      (glow.material as SpriteMaterial).opacity = 0.35 + 0.65 * k;
+      return;
+    }
+
+    if (h.state === 'pop') {
+      h.t += dt / 0.5;
+      const p = clamp(h.t, 0, 1);
+      // squash, then stretch up and burst
+      let sx: number, sy: number;
+      if (p < 0.22) { const q = Math.sin((p / 0.22) * Math.PI * 0.5); sx = 1 + 0.15 * q; sy = 1 - 0.25 * q; }
+      else { sx = sy = 1 + easeOutCubic((p - 0.22) / 0.78) * 1.1; }
+      h.obj.scale.set(h.toScale * sx, h.toScale * sy, h.toScale * sx);
+      const fade = p < 0.22 ? 1 : 1 - (p - 0.22) / 0.78;
+      h.mats.forEach((m) => { m.opacity = clamp(fade, 0, 1); m.emissiveIntensity = 1.0 * (1 - p * 0.5); });
+      glow.scale.setScalar(h.toScale * (4.5 + p * 6));
+      (glow.material as SpriteMaterial).opacity = clamp(1 - p * 1.1, 0, 1);
+      if (p >= 1) { h.obj.visible = false; glow.visible = false; h.state = 'none'; }
+    }
+  }
+}

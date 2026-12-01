@@ -1,5 +1,7 @@
 import React from 'react';
 import type { DrawTheme, GiftPalette } from './types';
+import modelUrl from '../../../assets/play/christmas.glb?url';
+import atlasUrl from '../../../assets/play/christmas-atlas.png';
 
 const PALETTES: GiftPalette[] = [
   { box: ['#e63946', '#a4161a'], ribbon: ['#ffe27a', '#e0a800'] },
@@ -137,6 +139,20 @@ export const christmasTheme: DrawTheme = {
   palettes: PALETTES,
   paintGift,
   Character: Santa,
+  stage3d: {
+    modelUrl,
+    atlasUrl,
+    gifts: ['gift_1', 'gift_2', 'gift_3', 'gift_4', 'gift_5', 'gift_6'],
+    // Santa stands in the lower-left corner, a snowman answers on the right,
+    // and two trees sit far back on the hills.
+    character: { name: 'santa', x: 0.11, feet: 0.985, height: 0.34, z: 1.2, rotY: 0.45 },
+    props: [
+      { name: 'snowman', x: 0.9, feet: 0.975, height: 0.24, z: 0.6, rotY: -0.45, minAspect: 0.9 },
+      { name: 'tree', x: 0.045, feet: 0.9, height: 0.52, z: -4, rotY: 0.3, minAspect: 0.9 },
+      { name: 'tree', x: 0.955, feet: 0.9, height: 0.44, z: -5, rotY: -0.5, minAspect: 0.9 },
+    ],
+    light: { sky: 0xcfe3ff, ground: 0x8a62b0, key: 0xfff0d2, rim: 0x8fb4ff },
+  },
   text: {
     title: 'จับรางวัลกับซานต้า',
     subtitle: 'โฮ่ โฮ่ โฮ่! มาเลือกของขวัญกันเถอะ',
