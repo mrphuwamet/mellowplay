@@ -199,7 +199,7 @@ function firework(ctx: Ctx, dest: AudioNode, t: number, vel: number) {
 
 // ---------------------------------------------------------------- effects
 
-export type SfxName = 'click' | 'pick' | 'release' | 'revealStandard' | 'revealSpecial' | 'error';
+export type SfxName = 'click' | 'pick' | 'release' | 'revealStandard' | 'revealSpecial' | 'error' | 'tree' | 'crack';
 
 export function playSfx(ctx: Ctx, dest: AudioNode, name: SfxName, t: number) {
   switch (name) {
@@ -242,7 +242,29 @@ export function playSfx(ctx: Ctx, dest: AudioNode, name: SfxName, t: number) {
       bell(ctx, dest, t, midi('E4'), 0.15, 0.3);
       bell(ctx, dest, t + 0.13, midi('C4'), 0.25, 0.3);
       break;
+    case 'tree':
+      // twinkling Christmas tree ornaments + soft sleigh-bell shimmer
+      ['E5', 'G5', 'B5', 'D6', 'G6'].forEach((n, i) => bell(ctx, dest, t + i * 0.045, midi(n), 0.35, 0.24));
+      shaker(ctx, dest, t + 0.04, 0.14);
+      shaker(ctx, dest, t + 0.16, 0.12);
+      break;
+    case 'crack':
+      thump(ctx, dest, t, 0.52);
+      sweep(ctx, dest, t, 0.35, 700, 5600, 0.24, 0.9);
+      ['C5', 'E5', 'G5', 'C6'].forEach((n, i) => bell(ctx, dest, t + i * 0.025, midi(n), 0.35, 0.32));
+      shaker(ctx, dest, t + 0.02, 0.24);
+      break;
   }
+}
+
+const TAP_SCALE = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6', 'G6', 'A6', 'C7'];
+
+function playTapSfx(ctx: Ctx, dest: AudioNode, t: number, progress: number) {
+  const k = Math.max(0, Math.min(1, progress));
+  const idx = Math.min(TAP_SCALE.length - 1, Math.round(k * (TAP_SCALE.length - 1)));
+  thump(ctx, dest, t, 0.22 + k * 0.26);
+  bell(ctx, dest, t + 0.005, midi(TAP_SCALE[idx]), 0.16 + k * 0.14, 0.3 + k * 0.14);
+  shaker(ctx, dest, t + 0.01, 0.11 + k * 0.16);
 }
 
 /** The build-up while a present is opening: a riser, quickening ticks, then a held shimmer. */
@@ -490,6 +512,13 @@ export class GameAudio {
   pick() { this.sfx('pick'); }
   release() { this.sfx('release'); }
   error() { this.sfx('error'); }
+  tree() { this.sfx('tree'); }
+  crack() { this.sfx('crack'); }
+
+  tap(progress: number) {
+    if (!this.ctx || !this.graph || !this.unlocked || !this.sfxOn || this.ctx.state !== 'running') return;
+    playTapSfx(this.ctx, this.graph.sfx, this.ctx.currentTime + 0.005, progress);
+  }
 
   tensionStart() {
     if (!this.ctx || !this.graph || !this.unlocked || !this.sfxOn || this.ctx.state !== 'running') return;

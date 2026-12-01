@@ -79,6 +79,8 @@ const PrizeDrawPlay: React.FC = () => {
   const [nickname, setNickname] = useState(() => store.get('draw_nickname') || '');
   const [thanks, setThanks] = useState(false);
   const [shaking, setShaking] = useState(false);
+  const [jolting, setJolting] = useState(false);
+  const [tapCount, setTapCount] = useState(0);
   const [revealActionsReady, setRevealActionsReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [musicOn, setMusicOn] = useState(() => local.get('draw_music') !== '0');
@@ -101,6 +103,9 @@ const PrizeDrawPlay: React.FC = () => {
   const pickLock = useRef(false);
   const openLock = useRef(false);
   const keyRef = useRef('');
+  const tapCountRef = useRef(0);
+  const targetTapsRef = useRef(7);
+  const joltTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pickHandler = useRef<(i: PickInfo) => void>(() => {});
 
   // Language: Thai by default (the events are Thai), remembered on this device once changed.
@@ -154,7 +159,7 @@ const PrizeDrawPlay: React.FC = () => {
 
     const prevTitle = document.title;
     document.title = 'Mellow Play';
-    return () => { aliveRef.current = false; restore.forEach((f) => f()); document.title = prevTitle; };
+    return () => { aliveRef.current = false; if (joltTimerRef.current) clearTimeout(joltTimerRef.current); restore.forEach((f) => f()); document.title = prevTitle; };
   }, [code]);
 
   // ---- sound ----------------------------------------------------------------
@@ -269,6 +274,15 @@ const PrizeDrawPlay: React.FC = () => {
         if (dead) { created.destroy(); return; }
         stage = created;
         stage.onPick = (p) => pickHandler.current({ x: p.x, y: p.y, size: 0, paletteIndex: p.model });
+        stage.onFlyerTrail = (info) => sceneRef.current?.emitCometTrail(info.x, info.y, info.dir, info.scalePx, info.dt);
+        stage.onTreeTap = (info) => {
+          audioRef.current?.tree();
+          sceneRef.current?.treeSparkle(info.x, info.y, info.topX, info.topY);
+        };
+        stage.onCharacterTap = (info) => {
+          audioRef.current?.click();
+          sceneRef.current?.santaSparkle(info.x, info.y);
+        };
         stage.start();
         stage3dRef.current = stage;
         // Dev only: lets a test read draw calls / triangles.
@@ -368,6 +382,9 @@ const PrizeDrawPlay: React.FC = () => {
     if (pickLock.current) return;
     pickLock.current = true;
     keyRef.current = newIdempotencyKey(); // one key per gift: retries and double-taps share it
+    tapCountRef.current = 0;
+    targetTapsRef.current = 5 + Math.floor(Math.random() * 6); // random 5–10 taps to crack open
+    setTapCount(0);
     audioRef.current?.pick();
     setNotice(null);
     setPicked(info);
@@ -381,16 +398,18 @@ const PrizeDrawPlay: React.FC = () => {
     setThanks(false);
     setCategory(cat);
     pickLock.current = false; openLock.current = false;
+    tapCountRef.current = 0; setTapCount(0);
     setPicked(null); setResult(null); setNotice(null);
     setPhase('pick');
   };
 
-  // Changing your mind: a box that has been picked but not opened costs nothing (no draw has been
-  // made yet), so it can simply be handed back and another chosen.
+  // Changing your mind: only triggered via the Change button; a picked-but-unopened box
+  // costs nothing and can be handed back before it is opened.
   const cancelPick = () => {
     if (phase !== 'ready' || openLock.current) return;
     audioRef.current?.release();
     pickLock.current = false;
+    tapCountRef.current = 0; setTapCount(0);
     setPicked(null); setNotice(null);
     setPhase('pick');
   };
@@ -413,6 +432,9 @@ const PrizeDrawPlay: React.FC = () => {
     if (openLock.current || !category || !tokenRef.current) return;
     openLock.current = true;
     setNotice(null);
+    const c = stageCentre();
+    audioRef.current?.crack();
+    sceneRef.current?.crackBurst(c.x, c.y);
     setPhase('opening');
     audioRef.current?.tensionStart();
     const started = Date.now();
@@ -430,9 +452,56 @@ const PrizeDrawPlay: React.FC = () => {
       if (de.status === 401 || de.status === 403) { tokenStore.del(tokenKey); setPhase('expired'); return; }
       // Slow Wi-Fi, a busy server: the box calms down and can be opened again.
       openLock.current = false;
+      tapCountRef.current = 0; setTapCount(0);
+      stage3dRef.current?.setTension(0);
       audioRef.current?.error();
       setNotice(de.network || de.code === 'BUSY' ? T.retryNetwork : T.genericError);
       setPhase('ready');
+    }
+  };
+
+  const tapGift = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (phase !== 'ready' || openLock.current) return;
+    const next = tapCountRef.current + 1;
+    tapCountRef.current = next;
+    setTapCount(next);
+    const target = targetTapsRef.current;
+    const progress = Math.min(1, next / target);
+    const c = stageCentre();
+    const tx = e.clientX || c.x;
+    const ty = e.clientY || c.y;
+
+    if (next >= target) {
+      openGift();
+      return;
+    }
+
+    audioRef.current?.tap(progress);
+    stage3dRef.current?.pulseHero(progress);
+    sceneRef.current?.tapBurst(tx, ty, progress);
+    sceneRef.current?.setAura(c.x, c.y, 0.22 + progress * 0.68);
+
+    if (!stage3dRef.current && stageRef.current && !prefersReducedMotion()) {
+      const tilt = (next % 2 === 0 ? 1 : -1) * (6 + progress * 8);
+      stageRef.current.animate(
+        [
+          { transform: 'scale(1)' },
+          { transform: `scale(1.16, 0.85) rotate(${tilt}deg)` },
+          { transform: `scale(0.95, 1.07) rotate(${-tilt * 0.45}deg)` },
+          { transform: 'scale(1)' },
+        ],
+        { duration: 220, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.2)' },
+      );
+    }
+
+    if (progress >= 0.4 && !prefersReducedMotion()) {
+      if (joltTimerRef.current) clearTimeout(joltTimerRef.current);
+      setJolting(false);
+      requestAnimationFrame(() => {
+        if (!aliveRef.current) return;
+        setJolting(true);
+        joltTimerRef.current = setTimeout(() => { if (aliveRef.current) setJolting(false); }, 140);
+      });
     }
   };
 
@@ -447,6 +516,7 @@ const PrizeDrawPlay: React.FC = () => {
     if (cfg && (!fresh || !fresh.available)) { setPhase('exhausted'); return; }
     if (fresh) setCategory(fresh);
     pickLock.current = false; openLock.current = false;
+    tapCountRef.current = 0; setTapCount(0);
     setPicked(null); setResult(null);
     setPhase('pick');
   };
@@ -460,6 +530,7 @@ const PrizeDrawPlay: React.FC = () => {
     setBusy(false);
     if (finished) { setNickname(''); store.del('draw_nickname'); setThanks(true); }
     pickLock.current = false; openLock.current = false;
+    tapCountRef.current = 0; setTapCount(0);
     setPicked(null); setResult(null); setCategory(null);
     setPhase((p) => (p === 'expired' ? p : 'categories'));
   };
@@ -520,7 +591,7 @@ const PrizeDrawPlay: React.FC = () => {
   );
 
   return (
-    <div className={`draw-root ${shaking ? 'screen-shake' : ''}`} lang={lang} style={{ background: theme.background }}>
+    <div className={`draw-root ${shaking ? 'screen-shake' : jolting ? 'tap-jolt' : ''}`} lang={lang} style={{ background: theme.background }}>
       <div className="draw-layer" style={{ pointerEvents: 'none' }}>
         <theme.Backdrop />
         {backgroundLogoUrl && (
@@ -681,13 +752,20 @@ const PrizeDrawPlay: React.FC = () => {
         )}
 
         {(phase === 'ready' || phase === 'opening') && picked && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-8 px-5">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-8 px-5" style={{ pointerEvents: 'none' }}>
             <div ref={stageRef} className="relative"
-              onClick={phase === 'ready' ? cancelPick : undefined}
-              style={{ width: 'min(62vw, 300px)', aspectRatio: '1 / 1', willChange: 'transform', cursor: phase === 'ready' ? 'pointer' : undefined }}>
+              onPointerDown={phase === 'ready' ? tapGift : undefined}
+              style={{
+                width: 'min(62vw, 300px)',
+                aspectRatio: '1 / 1',
+                willChange: 'transform',
+                cursor: phase === 'ready' ? 'pointer' : undefined,
+                pointerEvents: phase === 'ready' ? 'auto' : 'none',
+                touchAction: 'manipulation',
+              }}>
               {!use3d && (
                 <>
-                  <div className={`absolute stage-glow ${phase === 'opening' ? 'build' : 'calm'}`}
+                  <div className={`absolute stage-glow ${phase === 'opening' || tapCount > 0 ? 'build' : 'calm'}`}
                     style={{ inset: '-40%', borderRadius: '50%', willChange: 'transform, opacity', pointerEvents: 'none' }} />
                   <img src={giftSrc} alt="" draggable={false}
                     className={`relative h-full w-full ${phase === 'opening' ? 'gift-shake' : 'gift-idle'}`}
@@ -696,11 +774,11 @@ const PrizeDrawPlay: React.FC = () => {
               )}
             </div>
             {notice && <p className="max-w-xs rounded-2xl bg-black/30 px-4 py-2 text-center text-sm font-semibold">{notice}</p>}
-            <button className="draw-btn gold big" disabled={phase === 'opening'} onClick={openGift}>
+            <button className="draw-btn gold big" style={{ pointerEvents: 'auto' }} disabled={phase === 'opening'} onClick={openGift}>
               {phase === 'opening' ? T.opening : T.openGift}
             </button>
             {phase === 'ready' && (
-              <div className="-mt-3 flex flex-col items-center gap-2">
+              <div className="-mt-3 flex flex-col items-center gap-2" style={{ pointerEvents: 'auto' }}>
                 <button className="draw-btn ghost" style={{ padding: '8px 22px', fontSize: 16 }} onClick={cancelPick}>{T.changeBox}</button>
                 <p className="max-w-xs text-center text-xs opacity-80">{T.changeBoxHint}</p>
               </div>

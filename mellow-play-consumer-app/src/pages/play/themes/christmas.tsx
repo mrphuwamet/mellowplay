@@ -95,10 +95,12 @@ const Santa: React.FC<{ className?: string }> = ({ className }) => (
     <circle cx="130" cy="106" r="8" fill="#ff8fa3" opacity="0.5" />
     <circle cx="100" cy="108" r="7.5" fill="#f4a98c" />
     {/* eyes + brows */}
-    <circle cx="84" cy="93" r="4.8" fill="#2b2d42" />
-    <circle cx="116" cy="93" r="4.8" fill="#2b2d42" />
-    <circle cx="85.6" cy="91.4" r="1.5" fill="#fff" />
-    <circle cx="117.6" cy="91.4" r="1.5" fill="#fff" />
+    <g className="santa-eyes">
+      <circle cx="84" cy="93" r="4.8" fill="#2b2d42" />
+      <circle cx="116" cy="93" r="4.8" fill="#2b2d42" />
+      <circle cx="85.6" cy="91.4" r="1.5" fill="#fff" />
+      <circle cx="117.6" cy="91.4" r="1.5" fill="#fff" />
+    </g>
     <path d="M74 82 Q84 75 94 82" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" />
     <path d="M106 82 Q116 75 126 82" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" />
     {/* mouth + moustache */}
@@ -186,7 +188,7 @@ export const christmasTheme: DrawTheme = {
       soundMusic: 'ดนตรีประกอบ',
       soundEffects: 'เสียงเอฟเฟกต์',
       changeBox: 'เปลี่ยนกล่อง',
-      changeBoxHint: 'ยังไม่เปิดก็เปลี่ยนกล่องได้ แตะที่กล่องหรือกดปุ่มด้านล่าง',
+      changeBoxHint: 'แตะย้ำๆ ที่กล่องเพื่อเปิด หรือกดปุ่มด้านล่างเพื่อเปลี่ยนกล่อง',
       pinWrong: 'รหัสไม่ถูกต้อง',
       pinTooMany: 'ลองผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่',
       retry: 'ลองใหม่',
@@ -222,7 +224,7 @@ export const christmasTheme: DrawTheme = {
       soundMusic: 'Music',
       soundEffects: 'Sound effects',
       changeBox: 'Change present',
-      changeBoxHint: "Haven't opened it yet? You can pick a different present: tap it or press the button below.",
+      changeBoxHint: 'Tap the present repeatedly to open it, or press below to pick a different one.',
       pinWrong: 'Incorrect code',
       pinTooMany: 'Too many attempts. Please wait a moment and try again.',
       retry: 'Try again',

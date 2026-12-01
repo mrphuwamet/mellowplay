@@ -35,7 +35,7 @@ interface Gift {
 }
 
 const SPRITE = 320;
-const MAX_PARTICLES = 700;
+const MAX_PARTICLES = 1000;
 const SNOW_MAX = 150;
 
 // particle kinds
@@ -92,13 +92,15 @@ export class Scene {
   private pcol: string[] = new Array(MAX_PARTICLES).fill('#fff');
   private pcursor = 0;
 
-  // flares (rotating light rays) and scheduled firework shells
+  // flares (rotating light rays), shockwave rings, and scheduled firework shells
   private flares = Array.from({ length: 3 }, () => ({ on: false, x: 0, y: 0, t: 0, dur: 1, size: 1, spin: 0 }));
+  private rings = Array.from({ length: 8 }, () => ({ on: false, x: 0, y: 0, t: 0, dur: 0.45, maxR: 120, col: '#ffe27a' }));
   private shots = Array.from({ length: 8 }, () => ({ on: false, at: 0, x: 0, y: 0 }));
 
   // aura around the opening box
   private aura = { x: 0, y: 0, level: 0, target: 0, carry: 0 };
   private ambientCarry = 0;
+  private cometCarry = 0;
 
   onPick: ((info: PickInfo) => void) | null = null;
 
@@ -165,6 +167,84 @@ export class Scene {
   /** Sparkles gathering around (x, y). level 0 = off, 1 = full tension. */
   setAura(x: number, y: number, level: number) {
     this.aura.x = x; this.aura.y = y; this.aura.target = level;
+  }
+
+  /** Emits a shimmering comet-like tail of twinkling stars and warm embers behind the flying sleigh. */
+  emitCometTrail(x: number, y: number, dir: 1 | -1, scalePx: number, dt: number) {
+    if (x < -120 || x > this.w + 120) return;
+    const spread = Math.max(8, scalePx * 0.16);
+    const speed = Math.max(40, scalePx * 0.9);
+    this.cometCarry += dt * 56 * this.quality;
+    const cometCols = ['#fffbe6', '#ffe27a', '#ffd25a', '#ffffff', '#bfe3ff'];
+    while (this.cometCarry >= 1) {
+      this.cometCarry -= 1;
+      // Glowing comet-core ember
+      const d = this.alloc();
+      this.px[d] = x + rnd(-spread * 0.35, spread * 0.35);
+      this.py[d] = y + rnd(-spread * 0.45, spread * 0.45);
+      this.pvx[d] = -dir * rnd(speed * 0.45, speed * 1.15);
+      this.pvy[d] = rnd(-16, 22);
+      this.plife[d] = this.pmax[d] = rnd(0.55, 1.1);
+      this.psize[d] = rnd(3.5, 7.5);
+      this.prot[d] = 0; this.pvr[d] = 0;
+      this.pgrav[d] = 14;
+      this.pkind[d] = K_DOT;
+      this.pcol[d] = cometCols[(Math.random() * 4) | 0];
+
+      // Twinkling starlight trailing behind
+      if (Math.random() < 0.72) {
+        const s = this.alloc();
+        this.px[s] = x - dir * rnd(0, spread * 0.8) + rnd(-spread * 0.5, spread * 0.5);
+        this.py[s] = y + rnd(-spread * 0.85, spread * 0.85);
+        this.pvx[s] = -dir * rnd(speed * 0.25, speed * 0.85);
+        this.pvy[s] = rnd(-24, 24);
+        this.plife[s] = this.pmax[s] = rnd(0.85, 1.6);
+        this.psize[s] = rnd(6, 13.5);
+        this.prot[s] = rnd(0, 6.28);
+        this.pvr[s] = rnd(-3.5, 3.5);
+        this.pgrav[s] = 10;
+        this.pkind[s] = K_SPARKLE;
+        this.pcol[s] = cometCols[(Math.random() * cometCols.length) | 0];
+      }
+    }
+  }
+
+  /** Twinkling ornaments & star burst when a player taps a Christmas tree. */
+  treeSparkle(x: number, y: number, topX: number, topY: number) {
+    const q = this.quality;
+    const treeCols = ['#ffe27a', '#fff8d6', '#ff6b6b', '#7ae7d4', '#ffffff'];
+    this.radial(topX, topY, Math.round(18 * q), 30, 140, ['#ffe27a', '#fffbe6', '#ffffff'], 0.6, 1.25, 10, 20, K_SPARKLE);
+    this.radial(x, y, Math.round(22 * q), 35, 150, treeCols, 0.55, 1.15, 7, 35, K_SPARKLE);
+    this.radial(x, y, Math.round(16 * q), 30, 130, treeCols, 0.45, 0.9, 4.5, 45, K_DOT);
+  }
+
+  /** Joyful golden sparkles when tapping Santa. */
+  santaSparkle(x: number, y: number) {
+    const q = this.quality;
+    this.radial(x, y, Math.round(18 * q), 35, 145, ['#ffe27a', '#fff6c2', '#ffffff', '#ff9ec7'], 0.5, 1.05, 8.5, 25, K_SPARKLE);
+  }
+
+  /** Punchy escalating burst when repeatedly tapping the chosen gift box. */
+  tapBurst(x: number, y: number, progress: number) {
+    const q = this.quality;
+    const k = Math.max(0, Math.min(1, progress));
+    const ringCols = ['#ffe27a', '#7ae7d4', '#ff9ec7', '#ffffff'];
+    this.ring(x, y, 88 + k * 105, 0.36 + k * 0.14, ringCols[(Math.random() * ringCols.length) | 0]);
+    this.radial(x, y, Math.round((10 + k * 16) * q), 65 + k * 70, 210 + k * 170, this.theme.burst.special, 0.45, 0.95, 7 + k * 4.5, 50, K_SPARKLE);
+    this.radial(x, y, Math.round((8 + k * 10) * q), 50, 170 + k * 120, this.theme.sparkleColors, 0.35, 0.75, 4 + k * 2, 60, K_DOT);
+    if (k >= 0.4) {
+      this.radial(x, y, Math.round((4 + k * 14) * q), 90, 260 + k * 140, this.theme.burst.confetti, 0.7, 1.35, 7.5, 260, K_CONFETTI);
+    }
+  }
+
+  /** Climax burst right as the final tap cracks the box open into tension/opening. */
+  crackBurst(x: number, y: number) {
+    const q = this.quality;
+    this.ring(x, y, 220, 0.52, '#fff8d6');
+    this.ring(x, y, 310, 0.68, '#ffd25a');
+    this.flare(x, y, 0.8, 0.75, 1.1);
+    this.radial(x, y, Math.round(34 * q), 110, 390, this.theme.burst.special, 0.65, 1.2, 10, 75, K_SPARKLE);
+    this.radial(x, y, Math.round(24 * q), 130, 360, this.theme.burst.confetti, 0.85, 1.5, 8.5, 290, K_CONFETTI);
   }
 
   burst(x: number, y: number, tier: Tier) {
@@ -307,6 +387,11 @@ export class Scene {
   private flare(x: number, y: number, size: number, dur: number, spin: number) {
     const f = this.flares.find((s) => !s.on) || this.flares[0];
     f.on = true; f.x = x; f.y = y; f.t = 0; f.dur = dur; f.size = size; f.spin = spin;
+  }
+
+  private ring(x: number, y: number, maxR: number, dur: number, col: string) {
+    const r = this.rings.find((s) => !s.on) || this.rings[0];
+    r.on = true; r.x = x; r.y = y; r.t = 0; r.dur = dur; r.maxR = maxR; r.col = col;
   }
 
   // ---- sprites -------------------------------------------------------
@@ -469,10 +554,14 @@ export class Scene {
       }
     }
 
-    // flares
+    // flares & shockwave rings
     for (let i = 0; i < this.flares.length; i++) {
       const f = this.flares[i];
       if (f.on) { f.t += dt; if (f.t >= f.dur) f.on = false; }
+    }
+    for (let i = 0; i < this.rings.length; i++) {
+      const r = this.rings[i];
+      if (r.on) { r.t += dt; if (r.t >= r.dur) r.on = false; }
     }
 
     // particles
@@ -533,6 +622,20 @@ export class Scene {
       ctx.rotate(f.t * f.spin);
       ctx.drawImage(this.raysSprite, -r, -r, r * 2, r * 2);
       ctx.restore();
+    }
+
+    for (let i = 0; i < this.rings.length; i++) {
+      const rg = this.rings[i];
+      if (!rg.on) continue;
+      const k = rg.t / rg.dur;
+      const ease = 1 - Math.pow(1 - k, 3);
+      const radius = 16 + ease * rg.maxR;
+      ctx.globalAlpha = Math.max(0, (1 - k) * 0.85);
+      ctx.strokeStyle = rg.col;
+      ctx.lineWidth = Math.max(1.5, (1 - k) * 6.5);
+      ctx.beginPath();
+      ctx.arc(rg.x, rg.y, radius, 0, 6.2832);
+      ctx.stroke();
     }
 
     for (let i = 0; i < MAX_PARTICLES; i++) {
