@@ -13,6 +13,7 @@ Allow: /
 Disallow: /checkin/
 Disallow: /i/
 Disallow: /invite/
+Disallow: /play/
 Disallow: /round/
 Disallow: /shared-albums/
 Disallow: /unsubscribe/

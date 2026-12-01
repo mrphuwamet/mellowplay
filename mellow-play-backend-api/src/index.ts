@@ -25,6 +25,7 @@ import { CheckinController } from './controllers/checkinController';
 import { CheckinAccessController } from './controllers/checkinAccessController';
 import { CheckinAccessLinkRepository, isCheckinLinkUsable } from './repositories/checkinAccessLinkRepository';
 import { InviteAccessController } from './controllers/inviteAccessController';
+import { DrawController } from './controllers/drawController';
 import { RedemptionController } from './controllers/redemptionController';
 import { QueueController } from './controllers/queueController';
 import { OrderController } from './controllers/orderController';
@@ -71,6 +72,7 @@ const smsController = new SmsController();
 const checkinController = new CheckinController();
 const checkinAccessController = new CheckinAccessController();
 const inviteAccessController = new InviteAccessController();
+const drawController = new DrawController();
 const redemptionController     = new RedemptionController();
 const webhookController        = new WebhookController();
 const pricingController        = new PricingController();
@@ -1125,6 +1127,28 @@ app.get('/api/v1/admin/invite-access-links', (c) => inviteAccessController.listF
 app.post('/api/v1/admin/invite-access-links/:id/revoke', (c) => inviteAccessController.revoke(c));
 app.post('/api/v1/admin/invite-access/:token/verify-pin', (c) => inviteAccessController.verifyPin(c));
 app.get('/api/v1/admin/invite-access/:token/info', (c) => inviteAccessController.info(c));
+
+// Prize draw game. Player routes live under /draw (outside /admin on purpose:
+// they carry their own draw_access session, never a CRM login). CRM routes sit
+// under /admin/prize-draw so requireCrmAuth protects them.
+app.get ('/api/v1/draw/access/:code/info',       (c) => drawController.accessInfo(c));
+app.post('/api/v1/draw/access/:code/verify-pin', (c) => drawController.verifyPin(c));
+app.get ('/api/v1/draw/session/config',          (c) => drawController.sessionConfig(c));
+app.post('/api/v1/draw/session/play',            (c) => drawController.play(c));
+
+app.get   ('/api/v1/admin/prize-draw/events',                (c) => drawController.listEvents(c));
+app.post  ('/api/v1/admin/prize-draw/events',                (c) => drawController.createEvent(c));
+app.get   ('/api/v1/admin/prize-draw/events/:id',            (c) => drawController.getEvent(c));
+app.put   ('/api/v1/admin/prize-draw/events/:id',            (c) => drawController.updateEvent(c));
+app.delete('/api/v1/admin/prize-draw/events/:id',            (c) => drawController.deleteEvent(c));
+app.post  ('/api/v1/admin/prize-draw/events/:id/rotate-link',(c) => drawController.rotateLink(c));
+app.get   ('/api/v1/admin/prize-draw/events/:id/logs',       (c) => drawController.listLogs(c));
+app.post  ('/api/v1/admin/prize-draw/events/:id/categories', (c) => drawController.createCategory(c));
+app.put   ('/api/v1/admin/prize-draw/categories/:id',        (c) => drawController.updateCategory(c));
+app.delete('/api/v1/admin/prize-draw/categories/:id',        (c) => drawController.deleteCategory(c));
+app.post  ('/api/v1/admin/prize-draw/categories/:id/prizes', (c) => drawController.createPrize(c));
+app.put   ('/api/v1/admin/prize-draw/prizes/:id',            (c) => drawController.updatePrize(c));
+app.delete('/api/v1/admin/prize-draw/prizes/:id',            (c) => drawController.deletePrize(c));
 
 app.get('/api/v1/promotions/validate',             (c) => adminController.validatePromoCode(c));
 app.get('/api/v1/public/liff-config',              (c) => adminController.getPublicLiffConfig(c));

@@ -100,6 +100,7 @@ import CourseManagement from './pages/CourseManagement';
 import RegistrationFormManagement from './pages/RegistrationFormManagement';
 import SurveyManagement from './pages/SurveyManagement';
 import ConsentDocumentManagement from './pages/ConsentDocumentManagement';
+import PrizeDrawManagement from './pages/PrizeDrawManagement';
 import MessageLogs from './pages/MessageLogs';
 import BroadcastManagement from './pages/BroadcastManagement';
 import SurveyResponses from './pages/SurveyResponses';
@@ -516,6 +517,7 @@ const AppContent = () => {
       { text: 'จัดการแคมเปญลดราคา', icon: <CampaignMenuIcon />, path: '/crm/sale-campaigns', feature: 'packages' },
       { text: 'จัดการของรางวัล', icon: <GiftMenuIcon />, path: '/crm/rewards', feature: 'bookings' },
       { text: 'รายการแลกของรางวัล', icon: <GiftMenuIcon />, path: '/crm/redemptions', feature: 'bookings' },
+      { text: 'จับรางวัล (Prize Draw)', icon: <GiftMenuIcon />, path: '/crm/prize-draw', feature: 'packages' },
       { text: 'แสตมป์ & เหรียญรางวัล', icon: <StampImageMenuIcon />, path: '/crm/stamp-images', feature: 'stamp_images' },
       { text: 'จัดการฟีดข่าวสาร', icon: <NewsFeedMenuIcon />, path: '/crm/news-feed', feature: 'news_feed' },
       { text: 'อัลบั้มรูปกิจกรรม', icon: <NewsFeedMenuIcon />, path: '/crm/event-albums', feature: 'news_feed' },
@@ -1144,6 +1146,7 @@ const AppContent = () => {
             <Route path="/crm/course-services" element={protect('courses', <CourseManagement courseType="service" />)} />
             <Route path="/crm/registration-forms" element={protect('courses', <RegistrationFormManagement />)} />
             <Route path="/crm/surveys" element={protect('courses', <SurveyManagement />)} />
+            <Route path="/crm/prize-draw" element={protect('packages', <PrizeDrawManagement />)} />
             <Route path="/crm/consent-documents" element={protect('courses', <ConsentDocumentManagement />)} />
             <Route path="/crm/message-logs" element={protect('settings', <MessageLogs />)} />
             <Route path="/crm/broadcasts" element={protect('settings', <BroadcastManagement />)} />

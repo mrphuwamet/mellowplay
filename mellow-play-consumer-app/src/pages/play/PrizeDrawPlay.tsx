@@ -1,0 +1,433 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import './play.css';
+import { Scene, PickInfo } from './scene';
+import { getTheme, DrawTheme } from './themes';
+import { drawApi, toDrawError, newIdempotencyKey, DrawConfig, DrawCategory, DrawResult } from './api';
+
+/**
+ * Prize draw — the player's side.
+ *
+ * Flow: [PIN] → pick a category → tap a falling gift → open it → reveal →
+ * draw again / change category / finish.
+ *
+ * Nothing about prizes exists on this device until a draw has happened: the
+ * server decides the prize, the tier and the stock, and this page only ever
+ * receives the one result it asked for. The tension animation and the request
+ * run side by side, and the reveal waits for both — a fast reply never skips
+ * the build-up, and a slow one just keeps the box shaking.
+ */
+
+type Phase =
+  | 'boot' | 'closed' | 'error' | 'expired' | 'pin' | 'categories'
+  | 'pick' | 'ready' | 'opening' | 'reveal' | 'exhausted';
+
+const MIN_TENSION_MS = 1500;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const store = {
+  get: (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { sessionStorage.setItem(k, v); } catch { /* private mode */ } },
+  del: (k: string) => { try { sessionStorage.removeItem(k); } catch { /* private mode */ } },
+};
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const PrizeDrawPlay: React.FC = () => {
+  const { code = '' } = useParams<{ code: string }>();
+  const tokenKey = `draw_session:${code}`;
+
+  const [theme, setTheme] = useState<DrawTheme>(() => getTheme(null));
+  const [phase, setPhase] = useState<Phase>('boot');
+  const [config, setConfig] = useState<DrawConfig | null>(null);
+  const [category, setCategory] = useState<DrawCategory | null>(null);
+  const [picked, setPicked] = useState<PickInfo | null>(null);
+  const [result, setResult] = useState<DrawResult | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pin, setPin] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [nickname, setNickname] = useState(() => store.get('draw_nickname') || '');
+  const [thanks, setThanks] = useState(false);
+  const [shaking, setShaking] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sceneRef = useRef<Scene | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const tokenRef = useRef<string | null>(null);
+  const aliveRef = useRef(true);
+  // Locks live in refs, not state: a second tap in the same frame must see the
+  // lock before React has re-rendered.
+  const pickLock = useRef(false);
+  const openLock = useRef(false);
+  const keyRef = useRef('');
+  const pickHandler = useRef<(i: PickInfo) => void>(() => {});
+
+  const T = theme.text;
+
+  // ---- page hygiene: private link, never indexed ----------------------
+  useEffect(() => {
+    aliveRef.current = true;
+    const meta = document.createElement('meta');
+    meta.name = 'robots'; meta.content = 'noindex,nofollow';
+    document.head.appendChild(meta);
+    const prevTitle = document.title;
+    document.title = 'Mellow Play';
+    return () => { aliveRef.current = false; meta.remove(); document.title = prevTitle; };
+  }, []);
+
+  // ---- entering ----------------------------------------------------------
+  const enter = useCallback(async (token: string) => {
+    const cfg = await drawApi.config(token);
+    tokenRef.current = token;
+    store.set(tokenKey, token);
+    if (!aliveRef.current) return;
+    setConfig(cfg);
+    setTheme(getTheme(cfg.themeKey));
+    setPhase('categories');
+  }, [tokenKey]);
+
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      try {
+        const info = await drawApi.info(code);
+        if (dead) return;
+        setTheme(getTheme(info.themeKey));
+        if (!info.open) { setPhase('closed'); return; }
+        const saved = store.get(tokenKey);
+        if (saved) {
+          try { await enter(saved); return; } catch { store.del(tokenKey); }
+        }
+        if (dead) return;
+        if (info.requiresPin) { setPhase('pin'); return; }
+        await enter(await drawApi.verifyPin(code, ''));
+      } catch (e) {
+        if (dead) return;
+        const de = toDrawError(e);
+        setPhase(de.status === 404 || de.status === 403 ? 'closed' : 'error');
+      }
+    })();
+    return () => { dead = true; };
+  }, [code, enter, tokenKey]);
+
+  const submitPin = async () => {
+    if (busy || !pin) return;
+    setBusy(true); setPinError(null);
+    try { await enter(await drawApi.verifyPin(code, pin)); }
+    catch (e) {
+      const de = toDrawError(e);
+      setPinError(de.network ? T.retryNetwork : de.message);
+    } finally { if (aliveRef.current) setBusy(false); }
+  };
+
+  const refreshConfig = useCallback(async (): Promise<DrawConfig | null> => {
+    if (!tokenRef.current) return null;
+    try {
+      const cfg = await drawApi.config(tokenRef.current);
+      if (aliveRef.current) setConfig(cfg);
+      return cfg;
+    } catch (e) {
+      const de = toDrawError(e);
+      if (de.status === 401 || de.status === 403) { store.del(tokenKey); setPhase('expired'); }
+      return null;
+    }
+  }, [tokenKey]);
+
+  // ---- the canvas scene ------------------------------------------------
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const scene = new Scene(canvas, theme, { reducedMotion: prefersReducedMotion() });
+    scene.onPick = (info) => pickHandler.current(info);
+    sceneRef.current = scene;
+    scene.start();
+    return () => { scene.destroy(); sceneRef.current = null; };
+  }, [theme]);
+
+  useEffect(() => { sceneRef.current?.setMode(phase === 'pick' ? 'browse' : 'idle'); }, [phase, theme]);
+
+  const stageCentre = useCallback(() => {
+    const r = stageRef.current?.getBoundingClientRect();
+    return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  }, []);
+
+  // Sparkles gather around the box: gently while it waits, hard while it opens.
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (phase === 'ready' || phase === 'opening') {
+      const c = stageCentre();
+      scene.setAura(c.x, c.y, phase === 'opening' ? 1 : 0.22);
+    } else scene.setAura(0, 0, 0);
+  }, [phase, theme, stageCentre]);
+
+  // The reveal: burst shortly after the box pops, shake the screen for the big one.
+  useEffect(() => {
+    if (phase !== 'reveal' || !result) return;
+    const tier = result.prize.tier;
+    const c = stageCentre();
+    const t1 = setTimeout(() => sceneRef.current?.burst(c.x, c.y, tier), 160);
+    let t2: ReturnType<typeof setTimeout> | undefined;
+    if (tier === 'SPECIAL' && !prefersReducedMotion()) {
+      setShaking(true);
+      t2 = setTimeout(() => setShaking(false), 950);
+    }
+    return () => { clearTimeout(t1); if (t2) clearTimeout(t2); setShaking(false); };
+  }, [phase, result, stageCentre]);
+
+  // The tapped gift glides from where it was caught to the middle of the screen.
+  useLayoutEffect(() => {
+    if (phase !== 'ready' || !picked || !stageRef.current || prefersReducedMotion()) return;
+    const el = stageRef.current;
+    const r = el.getBoundingClientRect();
+    const dx = picked.x - (r.left + r.width / 2);
+    const dy = picked.y - (r.top + r.height / 2);
+    const s0 = picked.size / r.width;
+    const anim = el.animate(
+      [{ transform: `translate3d(${dx}px, ${dy}px, 0) scale(${s0})` }, { transform: 'translate3d(0, 0, 0) scale(1)' }],
+      { duration: 620, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1.15)' },
+    );
+    return () => anim.cancel();
+    // Only when a gift is newly picked, not when the phase flips ready ↔ opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked]);
+
+  // ---- gameplay ---------------------------------------------------------
+  pickHandler.current = (info) => {
+    if (pickLock.current) return;
+    pickLock.current = true;
+    keyRef.current = newIdempotencyKey(); // one key per gift: retries and double-taps share it
+    setNotice(null);
+    setPicked(info);
+    setPhase('ready');
+  };
+
+  const chooseCategory = (cat: DrawCategory) => {
+    if (!cat.available) return;
+    store.set('draw_nickname', nickname.trim());
+    setThanks(false);
+    setCategory(cat);
+    pickLock.current = false; openLock.current = false;
+    setPicked(null); setResult(null); setNotice(null);
+    setPhase('pick');
+  };
+
+  const playOnce = async () => {
+    const body = { categoryId: category!.id, idempotencyKey: keyRef.current, nickname: nickname.trim() || undefined };
+    for (let attempt = 0; ; attempt++) {
+      try { return await drawApi.play(tokenRef.current!, body); }
+      catch (e) {
+        const de = toDrawError(e);
+        // A dropped connection may or may not have reached the server. Same key,
+        // so asking again can only ever return the same prize.
+        if (de.network && attempt === 0) { await sleep(1200); continue; }
+        throw de;
+      }
+    }
+  };
+
+  const openGift = async () => {
+    if (openLock.current || !category || !tokenRef.current) return;
+    openLock.current = true;
+    setNotice(null);
+    setPhase('opening');
+    const started = Date.now();
+    try {
+      const res = await playOnce();
+      const wait = MIN_TENSION_MS - (Date.now() - started);
+      if (wait > 0) await sleep(wait);
+      if (!aliveRef.current) return;
+      setResult(res);
+      setPhase('reveal');
+    } catch (de: any) {
+      if (!aliveRef.current) return;
+      if (de.code === 'CATEGORY_EXHAUSTED') { refreshConfig(); setPhase('exhausted'); return; }
+      if (de.status === 401 || de.status === 403) { store.del(tokenKey); setPhase('expired'); return; }
+      // Slow Wi-Fi, a busy server: the box calms down and can be opened again.
+      openLock.current = false;
+      setNotice(de.network || de.code === 'BUSY' ? T.retryNetwork : de.message);
+      setPhase('ready');
+    }
+  };
+
+  const nextRound = async () => {
+    if (busy) return;
+    setBusy(true);
+    const cfg = await refreshConfig();
+    if (!aliveRef.current) return;
+    setBusy(false);
+    const fresh = cfg?.categories.find((c) => c.id === category?.id);
+    if (cfg && (!fresh || !fresh.available)) { setPhase('exhausted'); return; }
+    if (fresh) setCategory(fresh);
+    pickLock.current = false; openLock.current = false;
+    setPicked(null); setResult(null);
+    setPhase('pick');
+  };
+
+  const backToCategories = async (finished: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    await refreshConfig();
+    if (!aliveRef.current) return;
+    setBusy(false);
+    if (finished) { setNickname(''); store.del('draw_nickname'); setThanks(true); }
+    pickLock.current = false; openLock.current = false;
+    setPicked(null); setResult(null); setCategory(null);
+    setPhase((p) => (p === 'expired' ? p : 'categories'));
+  };
+
+  // ---- render ------------------------------------------------------------
+  const giftSrc = useMemo(
+    () => (picked && sceneRef.current ? sceneRef.current.giftUrl(picked.paletteIndex) : ''),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [picked, theme],
+  );
+  const Santa = theme.Character;
+  const title = config?.themeConfig?.title || T.title;
+  const special = result?.prize.tier === 'SPECIAL';
+
+  const message = (text: string, retry?: boolean) => (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center">
+      <Santa className="w-36 draw-bob" />
+      <p className="text-xl font-bold drop-shadow">{text}</p>
+      {retry && <button className="draw-btn" onClick={() => window.location.reload()}>ลองใหม่</button>}
+    </div>
+  );
+
+  return (
+    <div className={`draw-root ${shaking ? 'screen-shake' : ''}`} style={{ background: theme.background }}>
+      <div className="draw-layer" style={{ pointerEvents: 'none' }}><theme.Backdrop /></div>
+      <canvas ref={canvasRef} className="draw-layer" />
+
+      <div className="draw-ui">
+        {phase === 'boot' && (
+          <div className="absolute inset-0 flex items-center justify-center" style={{ pointerEvents: 'none' }}>
+            <div className="draw-spinner" />
+          </div>
+        )}
+        {phase === 'closed' && message(T.closed)}
+        {phase === 'expired' && message(T.expired)}
+        {phase === 'error' && message(T.retryNetwork, true)}
+
+        {phase === 'pin' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6">
+            <Santa className="w-32 draw-bob" />
+            <div className="draw-card w-full max-w-xs p-6 text-center">
+              <p className="text-xl font-bold mb-4">{T.pinTitle}</p>
+              <input
+                type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={pin} autoFocus
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                onKeyDown={(e) => { if (e.key === 'Enter') submitPin(); }}
+                className="w-full text-center text-3xl tracking-[0.4em] rounded-2xl py-3 text-slate-800 outline-none"
+              />
+              {pinError && <p className="mt-3 text-sm font-semibold text-yellow-200">{pinError}</p>}
+              <button className="draw-btn mt-5 w-full" disabled={busy || pin.length < 4} onClick={submitPin}>{T.enter}</button>
+            </div>
+          </div>
+        )}
+
+        {phase === 'categories' && config && (
+          <div className="absolute inset-0 overflow-y-auto" style={{ pointerEvents: 'auto' }}>
+            <div className="mx-auto flex min-h-full w-full max-w-md flex-col items-center gap-4 px-5 py-8">
+              <Santa className="w-32 draw-bob" />
+              <h1 className="text-center text-3xl font-extrabold drop-shadow">{title}</h1>
+              <p className="text-center opacity-90">{thanks ? T.thanks : T.subtitle}</p>
+              <input
+                value={nickname} maxLength={40} placeholder={T.nicknameLabel}
+                onChange={(e) => setNickname(e.target.value)}
+                className="w-full rounded-2xl px-4 py-3 text-center text-lg text-slate-800 outline-none"
+              />
+              <p className="mt-1 text-lg font-bold">{T.pickCategory}</p>
+              <div className="flex w-full flex-col gap-3 pb-6">
+                {config.categories.map((c) => (
+                  <button key={c.id} className="draw-cat" disabled={!c.available} onClick={() => chooseCategory(c)}>
+                    <span className="block text-xl font-bold">{c.name}</span>
+                    {(c.description || !c.available) && (
+                      <span className="block text-sm opacity-85">{c.available ? c.description : T.categoryUnavailable}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {phase === 'pick' && (
+          <>
+            <div className="absolute left-0 right-0 top-0 flex items-start justify-between gap-3 p-4" style={{ pointerEvents: 'none' }}>
+              <div className="draw-card px-4 py-2 font-bold" style={{ pointerEvents: 'auto' }}>{category?.name}</div>
+              <button className="draw-btn ghost" style={{ padding: '8px 18px', fontSize: 15, boxShadow: 'none', pointerEvents: 'auto' }}
+                disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
+            </div>
+            <p className="absolute left-0 right-0 top-16 text-center text-lg font-bold drop-shadow" style={{ pointerEvents: 'none' }}>{T.pickGift}</p>
+            <Santa className="absolute bottom-0 left-2 w-28 draw-bob" />
+          </>
+        )}
+
+        {(phase === 'ready' || phase === 'opening') && picked && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-8 px-5">
+            <div ref={stageRef} className="relative" style={{ width: 'min(62vw, 300px)', aspectRatio: '1 / 1', willChange: 'transform' }}>
+              <div className={`absolute stage-glow ${phase === 'opening' ? 'build' : 'calm'}`}
+                style={{ inset: '-40%', borderRadius: '50%', willChange: 'transform, opacity', pointerEvents: 'none' }} />
+              <img src={giftSrc} alt="" draggable={false}
+                className={`relative h-full w-full ${phase === 'opening' ? 'gift-shake' : 'gift-idle'}`}
+                style={{ willChange: 'transform' }} />
+            </div>
+            {notice && <p className="max-w-xs rounded-2xl bg-black/30 px-4 py-2 text-center text-sm font-semibold">{notice}</p>}
+            <button className="draw-btn gold big" disabled={phase === 'opening'} onClick={openGift}>
+              {phase === 'opening' ? T.opening : T.openGift}
+            </button>
+          </div>
+        )}
+
+        {phase === 'reveal' && result && (
+          <>
+            {special && <div className="prize-rays" />}
+            <div className="absolute inset-0 flex items-center justify-center" style={{ pointerEvents: 'none' }}>
+              <div ref={stageRef} className="gift-pop" style={{ width: 'min(50vw, 240px)', aspectRatio: '1 / 1' }}>
+                <img src={giftSrc} alt="" draggable={false} className="h-full w-full" />
+              </div>
+            </div>
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-5" style={{ pointerEvents: 'none' }}>
+              <div className={`prize-card card-in w-full max-w-sm text-center ${special ? 'special' : ''}`}>
+                {special && <div className="-mt-9 mb-3 flex justify-center"><span className="prize-badge text-lg">★ {T.special} ★</span></div>}
+                <p className="mb-2 text-sm font-semibold text-amber-700">{T.congrats}</p>
+                {result.prize.imageUrl ? (
+                  <img src={result.prize.imageUrl} alt="" draggable={false}
+                    className="mx-auto mb-3 rounded-2xl bg-white object-contain"
+                    style={{ width: 'min(46vw, 190px)', height: 'min(46vw, 190px)' }} />
+                ) : (
+                  <div className="mx-auto mb-3 flex items-center justify-center text-7xl"
+                    style={{ width: 'min(40vw, 150px)', height: 'min(40vw, 150px)' }}>🎁</div>
+                )}
+                <p className="text-2xl font-extrabold leading-tight">{result.prize.name}</p>
+                {result.prize.description && <p className="mt-1 text-sm text-slate-600">{result.prize.description}</p>}
+              </div>
+              <div className="card-in-late flex flex-wrap items-center justify-center gap-3" style={{ pointerEvents: 'auto' }}>
+                <button className="draw-btn gold" disabled={busy} onClick={nextRound}>{T.again}</button>
+                <button className="draw-btn ghost" disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
+                <button className="draw-btn ghost" disabled={busy} onClick={() => backToCategories(true)}>{T.finish}</button>
+              </div>
+            </div>
+            <div className={`flash ${special ? 'flash-special' : 'flash-soft'}`} />
+          </>
+        )}
+
+        {phase === 'exhausted' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center">
+            <Santa className="w-36 draw-bob" />
+            <p className="text-xl font-bold drop-shadow">{T.allClaimed}</p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button className="draw-btn gold" disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
+              <button className="draw-btn ghost" disabled={busy} onClick={() => backToCategories(true)}>{T.finish}</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default PrizeDrawPlay;
