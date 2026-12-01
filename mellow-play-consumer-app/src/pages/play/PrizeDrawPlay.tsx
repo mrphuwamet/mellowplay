@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import './play.css';
 import { Scene, PickInfo } from './scene';
 import type { Stage3D } from './stage3d';
+import { GameAudio } from './audio';
 import { getTheme, DrawTheme, Lang } from './themes';
 import { drawApi, toDrawError, newIdempotencyKey, DrawConfig, DrawCategory, DrawResult } from './api';
 
@@ -70,6 +71,8 @@ const PrizeDrawPlay: React.FC = () => {
   const [thanks, setThanks] = useState(false);
   const [shaking, setShaking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [musicOn, setMusicOn] = useState(() => local.get('draw_music') !== '0');
+  const [sfxOn, setSfxOn] = useState(() => local.get('draw_sfx') !== '0');
   // 'loading' while the 3D models download; 'off' = no WebGL / load failed -> the 2D sprites take over.
   const [hintOpen, setHintOpen] = useState(() => isIOS() && !isStandalone() && local.get('draw_install_dismissed') !== '1');
   const [fsAvailable] = useState(() => !isStandalone() && canFullscreen());
@@ -77,6 +80,7 @@ const PrizeDrawPlay: React.FC = () => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvas3dRef = useRef<HTMLCanvasElement | null>(null);
+  const audioRef = useRef<GameAudio | null>(null);
   const stage3dRef = useRef<Stage3D | null>(null);
   const sceneRef = useRef<Scene | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -142,6 +146,23 @@ const PrizeDrawPlay: React.FC = () => {
     document.title = 'Mellow Play';
     return () => { aliveRef.current = false; restore.forEach((f) => f()); document.title = prevTitle; };
   }, [code]);
+
+  // ---- sound ----------------------------------------------------------------
+  // Browsers only allow sound after a touch, so the engine is created now but starts on the first tap.
+  useEffect(() => {
+    const audio = new GameAudio(theme.audio?.songs ?? []);
+    audio.setMusic(local.get('draw_music') !== '0');
+    audio.setSfx(local.get('draw_sfx') !== '0');
+    audioRef.current = audio;
+    // Dev only: lets a test read the live output level.
+    if (import.meta.env.DEV) (window as any).__audio = audio;
+    const unlock = () => { audio.unlock(); };
+    window.addEventListener('pointerdown', unlock);
+    return () => { window.removeEventListener('pointerdown', unlock); audio.destroy(); audioRef.current = null; };
+  }, [theme]);
+
+  const toggleMusic = () => { const on = !musicOn; setMusicOn(on); local.set('draw_music', on ? '1' : '0'); audioRef.current?.setMusic(on); };
+  const toggleSfx = () => { const on = !sfxOn; setSfxOn(on); local.set('draw_sfx', on ? '1' : '0'); audioRef.current?.setSfx(on); };
 
   // ---- entering ----------------------------------------------------------
   const enter = useCallback(async (token: string) => {
@@ -277,6 +298,7 @@ const PrizeDrawPlay: React.FC = () => {
     if (phase !== 'reveal' || !result) return;
     const tier = result.prize.tier;
     const c = stageCentre();
+    audioRef.current?.reveal(tier);
     stage3dRef.current?.popHero();
     stage3dRef.current?.cheer();
     const t1 = setTimeout(() => sceneRef.current?.burst(c.x, c.y, tier), 160);
@@ -324,6 +346,7 @@ const PrizeDrawPlay: React.FC = () => {
     if (pickLock.current) return;
     pickLock.current = true;
     keyRef.current = newIdempotencyKey(); // one key per gift: retries and double-taps share it
+    audioRef.current?.pick();
     setNotice(null);
     setPicked(info);
     setPhase('ready');
@@ -331,6 +354,7 @@ const PrizeDrawPlay: React.FC = () => {
 
   const chooseCategory = (cat: DrawCategory) => {
     if (!cat.available) return;
+    audioRef.current?.click();
     store.set('draw_nickname', nickname.trim());
     setThanks(false);
     setCategory(cat);
@@ -343,6 +367,7 @@ const PrizeDrawPlay: React.FC = () => {
   // made yet), so it can simply be handed back and another chosen.
   const cancelPick = () => {
     if (phase !== 'ready' || openLock.current) return;
+    audioRef.current?.release();
     pickLock.current = false;
     setPicked(null); setNotice(null);
     setPhase('pick');
@@ -367,6 +392,7 @@ const PrizeDrawPlay: React.FC = () => {
     openLock.current = true;
     setNotice(null);
     setPhase('opening');
+    audioRef.current?.tensionStart();
     const started = Date.now();
     try {
       const res = await playOnce();
@@ -377,10 +403,12 @@ const PrizeDrawPlay: React.FC = () => {
       setPhase('reveal');
     } catch (de: any) {
       if (!aliveRef.current) return;
+      audioRef.current?.tensionStop();
       if (de.code === 'CATEGORY_EXHAUSTED') { refreshConfig(); setPhase('exhausted'); return; }
       if (de.status === 401 || de.status === 403) { local.del(tokenKey); setPhase('expired'); return; }
       // Slow Wi-Fi, a busy server: the box calms down and can be opened again.
       openLock.current = false;
+      audioRef.current?.error();
       setNotice(de.network || de.code === 'BUSY' ? T.retryNetwork : T.genericError);
       setPhase('ready');
     }
@@ -388,6 +416,7 @@ const PrizeDrawPlay: React.FC = () => {
 
   const nextRound = async () => {
     if (busy) return;
+    audioRef.current?.click();
     setBusy(true);
     const cfg = await refreshConfig();
     if (!aliveRef.current) return;
@@ -402,6 +431,7 @@ const PrizeDrawPlay: React.FC = () => {
 
   const backToCategories = async (finished: boolean) => {
     if (busy) return;
+    audioRef.current?.click();
     setBusy(true);
     await refreshConfig();
     if (!aliveRef.current) return;
@@ -419,6 +449,12 @@ const PrizeDrawPlay: React.FC = () => {
     [picked, theme],
   );
   const Santa = theme.Character;
+  const soundControls = (
+    <div className="flex gap-2" style={{ pointerEvents: 'auto' }}>
+      <button className="draw-round" data-off={!musicOn} aria-pressed={musicOn} aria-label={T.soundMusic} title={T.soundMusic} onClick={toggleMusic}>🎵</button>
+      <button className="draw-round" data-off={!sfxOn} aria-pressed={sfxOn} aria-label={T.soundEffects} title={T.soundEffects} onClick={toggleSfx}>🔔</button>
+    </div>
+  );
   const title = config?.themeConfig?.title || T.title;
   const special = result?.prize.tier === 'SPECIAL';
 
@@ -441,13 +477,16 @@ const PrizeDrawPlay: React.FC = () => {
           <div className="absolute right-3 top-3 flex overflow-hidden rounded-full border-2 border-white/80"
             style={{ zIndex: 5, background: 'rgba(20, 30, 90, 0.78)', boxShadow: '0 4px 14px rgba(0,0,0,0.35)' }} role="group" aria-label="Language">
             {(['th', 'en'] as Lang[]).map((l) => (
-              <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l}
+              <button key={l} onClick={() => { audioRef.current?.click(); setLang(l); }} aria-pressed={lang === l}
                 className="px-4 py-1.5 text-sm font-bold"
                 style={{ color: lang === l ? '#3b2a00' : '#fff', background: lang === l ? 'linear-gradient(180deg,#ffd25a,#f0a000)' : 'transparent', border: 0, cursor: 'pointer' }}>
                 {l === 'th' ? 'ไทย' : 'EN'}
               </button>
             ))}
           </div>
+        )}
+        {phase !== 'boot' && phase !== 'pick' && (
+          <div className="absolute left-3 top-3" style={{ zIndex: 5 }}>{soundControls}</div>
         )}
         {phase !== 'boot' && mode3d === 'loading' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3" style={{ pointerEvents: 'none' }}>
@@ -525,6 +564,7 @@ const PrizeDrawPlay: React.FC = () => {
           <>
             <div className="absolute left-0 right-0 top-0 flex items-start justify-between gap-3 p-4" style={{ pointerEvents: 'none' }}>
               <div className="draw-card px-4 py-2 font-bold" style={{ pointerEvents: 'auto' }}>{category?.name}</div>
+              {soundControls}
               <button className="draw-btn ghost" style={{ padding: '8px 18px', fontSize: 15, pointerEvents: 'auto' }}
                 disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
             </div>

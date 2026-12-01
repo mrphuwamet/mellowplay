@@ -1,5 +1,6 @@
 import React from 'react';
 import type { DrawTheme, GiftPalette } from './types';
+import { christmasSongs } from './christmasSongs';
 import modelUrl from '../../../assets/play/christmas.glb?url';
 import atlasUrl from '../../../assets/play/christmas-atlas.png';
 
@@ -139,6 +140,7 @@ export const christmasTheme: DrawTheme = {
   palettes: PALETTES,
   paintGift,
   Character: Santa,
+  audio: { songs: christmasSongs },
   stage3d: {
     modelUrl,
     atlasUrl,
@@ -181,6 +183,8 @@ export const christmasTheme: DrawTheme = {
       installBody: 'แตะปุ่มแชร์ (สี่เหลี่ยมมีลูกศรขึ้น) แล้วเลือก "เพิ่มลงในหน้าจอโฮม" จากนั้นเปิดจากไอคอนที่หน้าโฮม',
       fullscreen: 'เต็มจอ',
       dismiss: 'ปิด',
+      soundMusic: 'ดนตรีประกอบ',
+      soundEffects: 'เสียงเอฟเฟกต์',
       changeBox: 'เปลี่ยนกล่อง',
       changeBoxHint: 'ยังไม่เปิดก็เปลี่ยนกล่องได้ แตะที่กล่องหรือกดปุ่มด้านล่าง',
       pinWrong: 'รหัสไม่ถูกต้อง',
@@ -213,6 +217,8 @@ export const christmasTheme: DrawTheme = {
       installBody: 'Tap the Share button (the square with an up arrow), choose "Add to Home Screen", then open the game from the icon on your home screen.',
       fullscreen: 'Full screen',
       dismiss: 'Close',
+      soundMusic: 'Music',
+      soundEffects: 'Sound effects',
       changeBox: 'Change present',
       changeBoxHint: "Haven't opened it yet? You can pick a different present: tap it or press the button below.",
       pinWrong: 'Incorrect code',

@@ -8,6 +8,21 @@ export interface GiftPalette {
 
 export type Lang = 'th' | 'en';
 
+/** A tune the synth plays on a loop behind the game. Notes are names like 'E5'; null is a rest. */
+export interface SongSpec {
+  name: string;
+  bpm: number;
+  beatsPerBar: number;
+  /** [note, length in beats] */
+  melody: [string | null, number][];
+  /** One chord name per bar (looping), used for the bass and the soft arpeggio underneath. */
+  chords: string[];
+  /** Sleigh-bell shaker on the off-beats. */
+  shaker?: boolean;
+  /** A quieter, calmer mix. */
+  soft?: boolean;
+}
+
 export interface DrawThemeText {
   title: string;
   subtitle: string;
@@ -35,6 +50,8 @@ export interface DrawThemeText {
   dismiss: string;
   changeBox: string;
   changeBoxHint: string;
+  soundMusic: string;
+  soundEffects: string;
   pinWrong: string;
   pinTooMany: string;
   retry: string;
@@ -102,6 +119,8 @@ export interface DrawTheme {
   palettes: GiftPalette[];
   paintGift(ctx: CanvasRenderingContext2D, size: number, palette: GiftPalette): void;
   Character: React.FC<{ className?: string }>;
+  /** Background music. Sound effects are shared; only the tunes are themed. */
+  audio?: { songs: SongSpec[] };
   stage3d?: Stage3DConfig;
   /** All wording, per language. Names typed in the CRM (categories, prizes) are shown as entered. */
   text: Record<Lang, DrawThemeText>;
