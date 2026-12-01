@@ -56,6 +56,8 @@ export interface DrawThemeText {
   pinTooMany: string;
   retry: string;
   genericError: string;
+  testModeBadge: string;
+  testModeResult: string;
 }
 
 /** A standing model placed on the ground, positioned in screen fractions so it fits any device. */

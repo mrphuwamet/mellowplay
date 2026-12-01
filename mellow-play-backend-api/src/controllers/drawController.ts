@@ -25,6 +25,38 @@ const publicPrize = (l: DrawLog) => ({
   categoryName: l.category_name,
 });
 
+function isNotExpired(ev: DrawEvent | null | undefined): boolean {
+  if (!ev) return false;
+  return !(ev.expires_at && new Date(ev.expires_at).getTime() < Date.now());
+}
+
+/**
+ * Stateless CRM-issued test token tied to both event ID and secret link token,
+ * so rotating the event link invalidates previously copied test links too.
+ */
+async function makeTestToken(ev: DrawEvent, secret: string): Promise<string> {
+  const data = new TextEncoder().encode(`draw_test:${ev.id}:${ev.token}`);
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, data);
+  return Array.from(new Uint8Array(sig)).slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function verifyTestToken(ev: DrawEvent | null | undefined, token: string | null | undefined, secret: string): Promise<boolean> {
+  if (!ev || !token || typeof token !== 'string') return false;
+  const expected = await makeTestToken(ev, secret);
+  if (token.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ token.charCodeAt(i);
+  return diff === 0;
+}
+
+function parseThemeConfig(raw: string | null | undefined): any {
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
 export class DrawController {
   private repo(c: C) { return new DrawRepository(new ConfigService(c.env).db); }
 
@@ -36,10 +68,16 @@ export class DrawController {
   async accessInfo(c: C) {
     try {
       const ev = await this.repo(c).findEventByCode(c.req.param('code'));
-      if (!ev || ev.status === 'draft') return bad(c, 'ลิงก์นี้ไม่ถูกต้อง', 404);
+      if (!ev) return bad(c, 'ลิงก์นี้ไม่ถูกต้อง', 404);
+      const isTestReq = c.req.query('test') === '1';
+      const tt = c.req.query('tt');
+      const hasValidTestToken = tt ? await verifyTestToken(ev, tt, new ConfigService(c.env).jwtSecret) : false;
+      if (ev.status === 'draft' && !hasValidTestToken) return bad(c, 'ลิงก์นี้ไม่ถูกต้อง', 404);
+      const open = isDrawEventPlayable(ev) || (hasValidTestToken && ev.status === 'draft' && isNotExpired(ev));
       return c.json({
         success: true, name: ev.name, themeKey: ev.theme_key,
-        open: isDrawEventPlayable(ev), requiresPin: !!ev.pin_hash,
+        themeConfig: parseThemeConfig(ev.theme_config),
+        open, requiresPin: !!ev.pin_hash, isTest: isTestReq && open,
       });
     } catch (e: any) { return bad(c, e.message, 500); }
   }
@@ -48,7 +86,11 @@ export class DrawController {
     try {
       const config = new ConfigService(c.env);
       const ev = await this.repo(c).findEventByCode(c.req.param('code'));
-      if (!ev || !isDrawEventPlayable(ev)) return bad(c, 'ลิงก์นี้ถูกปิดหรือหมดอายุแล้ว', 403);
+      const body = await c.req.json().catch(() => ({ pin: '' }));
+      const isTestReq = body.isTest === true;
+      const hasValidTestToken = body.testToken ? await verifyTestToken(ev, String(body.testToken), config.jwtSecret) : false;
+      const playable = isDrawEventPlayable(ev) || (hasValidTestToken && ev?.status === 'draft' && isNotExpired(ev));
+      if (!ev || !playable) return bad(c, 'ลิงก์นี้ถูกปิดหรือหมดอายุแล้ว', 403);
 
       if (ev.pin_hash) {
         // A 4-8 digit PIN on a public endpoint is guessable without a throttle.
@@ -57,8 +99,7 @@ export class DrawController {
         const fails = parseInt((await config.kv.get(failKey)) || '0', 10);
         if (fails >= PIN_MAX_FAILS) return bad(c, 'ลองผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่', 429);
 
-        const { pin } = await c.req.json().catch(() => ({ pin: '' }));
-        if (!(await AuthService.verifyPassword(String(pin || ''), ev.pin_hash))) {
+        if (!(await AuthService.verifyPassword(String(body.pin || ''), ev.pin_hash))) {
           await config.kv.put(failKey, String(fails + 1), { expirationTtl: PIN_WINDOW_SECONDS });
           return bad(c, 'รหัสไม่ถูกต้อง', 401);
         }
@@ -66,35 +107,39 @@ export class DrawController {
       }
 
       const sessionToken = await AuthService.generateTokenWithExpiry(
-        { type: 'draw_access', eventId: ev.id }, config.jwtSecret, SESSION_SECONDS
+        { type: 'draw_access', eventId: ev.id, isTest: isTestReq }, config.jwtSecret, SESSION_SECONDS
       );
-      return c.json({ success: true, sessionToken, expiresIn: SESSION_SECONDS });
+      return c.json({ success: true, sessionToken, expiresIn: SESSION_SECONDS, isTest: isTestReq });
     } catch (e: any) { return bad(c, e.message, 500); }
   }
 
   /** Resolves the Bearer session to a live event, re-checked on every call so closing an event bites at once. */
-  private async sessionEvent(c: C): Promise<DrawEvent | Response> {
+  private async sessionEvent(c: C): Promise<{ ev: DrawEvent; isTest: boolean } | Response> {
     const header = c.req.header('Authorization');
     const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
     if (!token) return bad(c, 'Unauthorized', 401);
     const payload = await AuthService.verifyToken(token, new ConfigService(c.env).jwtSecret);
     if (!payload || payload.type !== 'draw_access') return bad(c, 'Unauthorized', 401);
     const ev = await this.repo(c).findEventById(payload.eventId);
-    if (!isDrawEventPlayable(ev)) return bad(c, 'กิจกรรมนี้ปิดแล้วหรือหมดอายุแล้ว', 403);
-    return ev as DrawEvent;
+    const isTest = payload.isTest === true;
+    const playable = isTest
+      ? (!!ev && (ev.status === 'active' || ev.status === 'draft') && isNotExpired(ev))
+      : isDrawEventPlayable(ev);
+    if (!playable) return bad(c, 'กิจกรรมนี้ปิดแล้วหรือหมดอายุแล้ว', 403);
+    return { ev: ev as DrawEvent, isTest };
   }
 
   /** Theme and category names. Deliberately no prizes, weights, stock or tiers. */
   async sessionConfig(c: C) {
     try {
-      const ev = await this.sessionEvent(c);
-      if (ev instanceof Response) return ev;
+      const sess = await this.sessionEvent(c);
+      if (sess instanceof Response) return sess;
+      const { ev, isTest } = sess;
       const repo = this.repo(c);
       const [categories, available] = await Promise.all([repo.listCategories(ev.id, true), repo.categoryAvailability(ev.id)]);
-      let themeConfig: any = null;
-      try { themeConfig = ev.theme_config ? JSON.parse(ev.theme_config) : null; } catch { /* bad JSON = no overrides */ }
+      const themeConfig = parseThemeConfig(ev.theme_config);
       return c.json({
-        success: true, name: ev.name, themeKey: ev.theme_key, themeConfig,
+        success: true, name: ev.name, themeKey: ev.theme_key, themeConfig, isTest,
         categories: categories.map((k) => ({ id: k.id, name: k.name, description: k.description, available: available.has(k.id) })),
       });
     } catch (e: any) { return bad(c, e.message, 500); }
@@ -102,8 +147,9 @@ export class DrawController {
 
   async play(c: C) {
     try {
-      const ev = await this.sessionEvent(c);
-      if (ev instanceof Response) return ev;
+      const sess = await this.sessionEvent(c);
+      if (sess instanceof Response) return sess;
+      const { ev, isTest } = sess;
       const repo = this.repo(c);
 
       const body = await c.req.json().catch(() => ({}));
@@ -112,6 +158,24 @@ export class DrawController {
       if (!Number.isInteger(categoryId)) return bad(c, 'categoryId is required');
       if (key.length < 8 || key.length > 64) return bad(c, 'idempotencyKey is required');
       const nickname = str(body.nickname, 40);
+
+      // Test mode simulates the exact weighted pick without deducting stock or writing logs.
+      if (isTest) {
+        const category = await repo.findCategory(categoryId);
+        if (!category || category.event_id !== ev.id || !category.is_active) return bad(c, 'ไม่พบหมวดรางวัลนี้', 404);
+        const pool = eligibleCandidates(await repo.drawablePrizes(categoryId));
+        const chosen = pickWeighted(pool);
+        if (!chosen) {
+          return c.json({ success: false, code: 'CATEGORY_EXHAUSTED', message: 'รางวัลในหมวดนี้หมดแล้ว' }, 409);
+        }
+        return c.json({
+          success: true,
+          isTest: true,
+          logId: 0,
+          categoryName: category.name,
+          prize: { name: chosen.name, description: chosen.description, imageUrl: chosen.image_url, tier: chosen.effect_tier },
+        });
+      }
 
       // A retry after a lost response: hand back the original result, deduct nothing.
       const prior = await repo.findLogByKey(ev.id, key);
@@ -170,10 +234,13 @@ export class DrawController {
       const id = parseInt(c.req.param('id'));
       const ev = await repo.findEventById(id);
       if (!ev) return bad(c, 'ไม่พบกิจกรรม', 404);
-      const [categories, prizes, awarded] = await Promise.all([repo.listCategories(id), repo.listPrizesForEvent(id), repo.awardedCounts(id)]);
+      const [categories, prizes, awarded, testToken] = await Promise.all([
+        repo.listCategories(id), repo.listPrizesForEvent(id), repo.awardedCounts(id),
+        makeTestToken(ev, new ConfigService(c.env).jwtSecret),
+      ]);
       return c.json({
         success: true,
-        event: stripPin(ev),
+        event: { ...stripPin(ev), test_token: testToken },
         categories: categories.map((k) => {
           const mine = prizes.filter((p) => p.category_id === k.id);
           // The odds as they really are right now: out-of-stock prizes excluded,
@@ -229,8 +296,11 @@ export class DrawController {
     try {
       const repo = this.repo(c);
       const id = parseInt(c.req.param('id'));
-      if (!(await repo.findEventById(id))) return bad(c, 'ไม่พบกิจกรรม', 404);
-      return c.json({ success: true, ...(await repo.rotateLink(id)) });
+      const ev = await repo.findEventById(id);
+      if (!ev) return bad(c, 'ไม่พบกิจกรรม', 404);
+      const rotated = await repo.rotateLink(id);
+      const testToken = await makeTestToken({ ...ev, ...rotated }, new ConfigService(c.env).jwtSecret);
+      return c.json({ success: true, ...rotated, test_token: testToken });
     } catch (e: any) { return bad(c, e.message, 500); }
   }
 

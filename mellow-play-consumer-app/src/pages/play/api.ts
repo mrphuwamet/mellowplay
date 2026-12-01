@@ -7,12 +7,13 @@ import { API_BASE_URL } from '../../utils/apiClient';
 // expiry, and a kid's tablet should never be able to sign a parent out.
 const http = axios.create({ baseURL: `${API_BASE_URL}/draw`, timeout: 15000 });
 
-export interface AccessInfo { name: string; themeKey: string; open: boolean; requiresPin: boolean }
+export interface AccessInfo { name: string; themeKey: string; themeConfig?: any; open: boolean; requiresPin: boolean; isTest?: boolean }
 export interface DrawCategory { id: number; name: string; description: string | null; available: boolean }
-export interface DrawConfig { name: string; themeKey: string; themeConfig: any; categories: DrawCategory[] }
+export interface DrawConfig { name: string; themeKey: string; themeConfig: any; categories: DrawCategory[]; isTest?: boolean }
 export interface DrawResult {
   logId: number;
   categoryName: string;
+  isTest?: boolean;
   prize: { name: string; description: string | null; imageUrl: string | null; tier: 'STANDARD' | 'SPECIAL' };
 }
 
@@ -37,11 +38,18 @@ export function toDrawError(e: any): DrawError {
 }
 
 export const drawApi = {
-  async info(code: string): Promise<AccessInfo> {
-    return (await http.get(`/access/${encodeURIComponent(code)}/info`)).data;
+  async info(code: string, opts?: { test?: boolean; tt?: string }): Promise<AccessInfo> {
+    const params: Record<string, string> = {};
+    if (opts?.test) params.test = '1';
+    if (opts?.tt) params.tt = opts.tt;
+    return (await http.get(`/access/${encodeURIComponent(code)}/info`, { params })).data;
   },
-  async verifyPin(code: string, pin: string): Promise<string> {
-    return (await http.post(`/access/${encodeURIComponent(code)}/verify-pin`, { pin })).data.sessionToken;
+  async verifyPin(code: string, pin: string, opts?: { isTest?: boolean; testToken?: string }): Promise<string> {
+    return (await http.post(`/access/${encodeURIComponent(code)}/verify-pin`, {
+      pin,
+      ...(opts?.isTest ? { isTest: true } : {}),
+      ...(opts?.testToken ? { testToken: opts.testToken } : {}),
+    })).data.sessionToken;
   },
   async config(token: string): Promise<DrawConfig> {
     return (await http.get('/session/config', auth(token))).data;

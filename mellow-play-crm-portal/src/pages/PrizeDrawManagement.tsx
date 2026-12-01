@@ -8,6 +8,7 @@ import {
   Add as AddIcon, Delete as DeleteIcon, Edit as EditIcon, ContentCopy as CopyIcon,
   OpenInNew as OpenIcon, Refresh as RotateIcon, ArrowBack as BackIcon, CardGiftcard as GiftIcon,
   AddPhotoAlternate as ImageIcon, ArrowUpward as UpIcon, ArrowDownward as DownIcon, FileDownload as ExportIcon,
+  Science as ScienceIcon,
 } from '@mui/icons-material';
 import axios from 'axios';
 import { QRCodeSVG } from 'qrcode.react';
@@ -31,8 +32,8 @@ const API = `${API_URL}/api/v1/admin/prize-draw`;
  */
 
 interface DrawEventRow {
-  id: number; name: string; theme_key: string; status: 'draft' | 'active' | 'closed';
-  short_code: string; token: string; has_pin: boolean; expires_at: string | null;
+  id: number; name: string; theme_key: string; theme_config?: string | null; status: 'draft' | 'active' | 'closed';
+  short_code: string; token: string; test_token?: string; has_pin: boolean; expires_at: string | null;
   category_count?: number; draw_count?: number;
 }
 interface Prize {
@@ -183,6 +184,13 @@ const EventDetail: React.FC<{ id: number; onBack: () => void }> = ({ id, onBack 
   const [prizeDialog, setPrizeDialog] = useState<{ category: Category; prize: Prize | null } | null>(null);
   const [catDialog, setCatDialog] = useState<{ category: Category | null } | null>(null);
   const [pinDialog, setPinDialog] = useState(false);
+  const [bgLogoUploading, setBgLogoUploading] = useState(false);
+  const bgLogoFileRef = useRef<HTMLInputElement | null>(null);
+
+  const parsedThemeConfig = useMemo<Record<string, any>>(() => {
+    if (!event?.theme_config) return {};
+    try { return JSON.parse(event.theme_config) || {}; } catch { return {}; }
+  }, [event?.theme_config]);
 
   const load = useCallback(async () => {
     try {
@@ -210,7 +218,31 @@ const EventDetail: React.FC<{ id: number; onBack: () => void }> = ({ id, onBack 
   if (!event) return <Box sx={{ p: 3 }}>{error ? <Alert severity="error">{error}</Alert> : <CircularProgress />}</Box>;
 
   const url = playUrl(event);
+  const testUrl = event.test_token
+    ? `${url}?test=1&tt=${encodeURIComponent(event.test_token)}`
+    : `${url}?test=1`;
   const anyDrawable = categories.some((c) => c.is_active && c.drawable);
+  const backgroundLogoUrl: string = typeof parsedThemeConfig.backgroundLogoUrl === 'string' ? parsedThemeConfig.backgroundLogoUrl : '';
+
+  const saveBackgroundLogo = async (nextUrl: string | null) => {
+    const next: Record<string, any> = { ...parsedThemeConfig };
+    if (nextUrl) next.backgroundLogoUrl = nextUrl;
+    else delete next.backgroundLogoUrl;
+    await act(() => axios.put(`${API}/events/${id}`, { themeConfig: Object.keys(next).length ? next : null }));
+  };
+
+  const uploadBackgroundLogo = async (file: File) => {
+    setBgLogoUploading(true);
+    try {
+      const r = await uploadEditorImage(file, 'prize-draw');
+      if (!r) throw new Error('อัปโหลดไม่สำเร็จ');
+      await saveBackgroundLogo(r.url);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBgLogoUploading(false);
+    }
+  };
 
   return (
     <Box sx={{ p: { xs: 2, md: 3 } }}>
@@ -256,16 +288,52 @@ const EventDetail: React.FC<{ id: number; onBack: () => void }> = ({ id, onBack 
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2 }} flexWrap="wrap">
               <TextField size="small" value={url} InputProps={{ readOnly: true }} sx={{ minWidth: 280 }} label="ลิงก์สำหรับผู้เล่น" />
               <Tooltip title="คัดลอก"><IconButton onClick={() => copyText(url)}><CopyIcon /></IconButton></Tooltip>
-              <Tooltip title="เปิดทดสอบ"><IconButton component="a" href={url} target="_blank"><OpenIcon /></IconButton></Tooltip>
+              <Tooltip title="เปิดหน้าเล่นจริง"><IconButton component="a" href={url} target="_blank" rel="noopener noreferrer"><OpenIcon /></IconButton></Tooltip>
               <Tooltip title="สร้างลิงก์ใหม่ (ลิงก์เดิมใช้ไม่ได้ทันที)">
                 <IconButton onClick={() => {
                   if (window.confirm('สร้างลิงก์ใหม่? ลิงก์เดิมและ QR เดิมจะใช้ไม่ได้ทันที')) act(() => axios.post(`${API}/events/${id}/rotate-link`));
                 }}><RotateIcon /></IconButton>
               </Tooltip>
+              <Button size="small" variant="outlined" color="warning" startIcon={<ScienceIcon />}
+                component="a" href={testUrl} target="_blank" rel="noopener noreferrer"
+                disabled={event.status === 'closed'}>
+                ทดลองเล่น (ไม่หักสต็อก)
+              </Button>
+              <Tooltip title="คัดลอกลิงก์ทดสอบ (ไม่หักสต็อก)">
+                <span>
+                  <IconButton size="small" color="warning" disabled={event.status === 'closed'} onClick={() => copyText(testUrl)}>
+                    <CopyIcon fontSize="small" />
+                  </IconButton>
+                </span>
+              </Tooltip>
             </Stack>
             <Typography variant="caption" color="text.secondary">
               รหัสสั้น {event.short_code}{event.has_pin ? ' · ผู้เล่นต้องใส่ PIN' : ' · ไม่มี PIN'}
             </Typography>
+            <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" sx={{ mt: 2, pt: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+              {backgroundLogoUrl ? (
+                <Box sx={{ width: 64, height: 44, p: 0.75, borderRadius: 1.5, bgcolor: '#14265d', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Box component="img" src={backgroundLogoUrl} alt="Background Logo" sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                </Box>
+              ) : (
+                <Box sx={{ width: 64, height: 44, borderRadius: 1.5, bgcolor: 'action.hover', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.disabled' }}>
+                  <ImageIcon fontSize="small" />
+                </Box>
+              )}
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="body2" fontWeight={600}>โลโก้งานในพื้นหลัง (Background)</Typography>
+                <Typography variant="caption" color="text.secondary">แสดงกลางพื้นหลังขนาดประมาณ 30% ของพื้นที่ฉาก</Typography>
+              </Box>
+              <Button size="small" variant="outlined" startIcon={bgLogoUploading ? <CircularProgress size={14} /> : <ImageIcon />}
+                disabled={bgLogoUploading} onClick={() => bgLogoFileRef.current?.click()}>
+                {backgroundLogoUrl ? 'เปลี่ยนโลโก้งาน' : 'อัปโหลดโลโก้งาน'}
+              </Button>
+              {backgroundLogoUrl && (
+                <Button size="small" color="inherit" disabled={bgLogoUploading} onClick={() => saveBackgroundLogo(null)}>นำออก</Button>
+              )}
+              <input ref={bgLogoFileRef} type="file" accept="image/*" hidden
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadBackgroundLogo(f); e.target.value = ''; }} />
+            </Stack>
           </Box>
           <Box sx={{ p: 1, bgcolor: '#fff', borderRadius: 1, alignSelf: { xs: 'flex-start', md: 'center' } }}>
             <QRCodeSVG value={url} size={120} />

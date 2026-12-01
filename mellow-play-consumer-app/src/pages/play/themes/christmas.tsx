@@ -191,6 +191,8 @@ export const christmasTheme: DrawTheme = {
       pinTooMany: 'ลองผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่',
       retry: 'ลองใหม่',
       genericError: 'เกิดข้อผิดพลาด กรุณาลองอีกครั้ง',
+      testModeBadge: 'โหมดทดสอบ · ไม่หักสต็อก',
+      testModeResult: 'ผลทดสอบ (ไม่หักสต็อก)',
     },
     en: {
       title: 'Prize Draw with Santa',
@@ -225,6 +227,8 @@ export const christmasTheme: DrawTheme = {
       pinTooMany: 'Too many attempts. Please wait a moment and try again.',
       retry: 'Try again',
       genericError: 'Something went wrong. Please try again.',
+      testModeBadge: 'Test Mode · Stock not affected',
+      testModeResult: 'Test Result (No stock deducted)',
     },
   },
 };

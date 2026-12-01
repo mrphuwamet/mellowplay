@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { FlaskConical } from 'lucide-react';
 import './play.css';
 import { Scene, PickInfo } from './scene';
 import type { Stage3D } from './stage3d';
 import { GameAudio } from './audio';
 import { getTheme, DrawTheme, Lang } from './themes';
 import { drawApi, toDrawError, newIdempotencyKey, DrawConfig, DrawCategory, DrawResult } from './api';
+import logo from '../../assets/ui/logo.svg';
 
 /**
  * Prize draw — the player's side.
@@ -56,9 +58,16 @@ const prefersReducedMotion = () =>
 
 const PrizeDrawPlay: React.FC = () => {
   const { code = '' } = useParams<{ code: string }>();
-  const tokenKey = `draw_session:${code}`;
+  const [searchParams] = useSearchParams();
+  const isTestParam = searchParams.get('test') === '1';
+  const testTokenParam = searchParams.get('tt') || undefined;
+  // Keep test sessions in sessionStorage under a separate key so they never
+  // overwrite or reuse a live draw session on the same device.
+  const tokenKey = isTestParam ? `draw_test_session:${code}` : `draw_session:${code}`;
+  const tokenStore = isTestParam ? store : local;
 
   const [theme, setTheme] = useState<DrawTheme>(() => getTheme(null));
+  const [themeConfig, setThemeConfig] = useState<any>(null);
   const [phase, setPhase] = useState<Phase>('boot');
   const [config, setConfig] = useState<DrawConfig | null>(null);
   const [category, setCategory] = useState<DrawCategory | null>(null);
@@ -168,28 +177,30 @@ const PrizeDrawPlay: React.FC = () => {
   const enter = useCallback(async (token: string) => {
     const cfg = await drawApi.config(token);
     tokenRef.current = token;
-    local.set(tokenKey, token);
+    tokenStore.set(tokenKey, token);
     if (!aliveRef.current) return;
     setConfig(cfg);
+    setThemeConfig(cfg.themeConfig ?? null);
     setTheme(getTheme(cfg.themeKey));
     setPhase('categories');
-  }, [tokenKey]);
+  }, [tokenKey, tokenStore]);
 
   useEffect(() => {
     let dead = false;
     (async () => {
       try {
-        const info = await drawApi.info(code);
+        const info = await drawApi.info(code, { test: isTestParam, tt: testTokenParam });
         if (dead) return;
         setTheme(getTheme(info.themeKey));
+        if (info.themeConfig) setThemeConfig(info.themeConfig);
         if (!info.open) { setPhase('closed'); return; }
-        const saved = local.get(tokenKey);
+        const saved = tokenStore.get(tokenKey);
         if (saved) {
-          try { await enter(saved); return; } catch { local.del(tokenKey); }
+          try { await enter(saved); return; } catch { tokenStore.del(tokenKey); }
         }
         if (dead) return;
         if (info.requiresPin) { setPhase('pin'); return; }
-        await enter(await drawApi.verifyPin(code, ''));
+        await enter(await drawApi.verifyPin(code, '', { isTest: isTestParam, testToken: testTokenParam }));
       } catch (e) {
         if (dead) return;
         const de = toDrawError(e);
@@ -197,12 +208,12 @@ const PrizeDrawPlay: React.FC = () => {
       }
     })();
     return () => { dead = true; };
-  }, [code, enter, tokenKey]);
+  }, [code, enter, isTestParam, testTokenParam, tokenKey, tokenStore]);
 
   const submitPin = async () => {
     if (busy || !pin) return;
     setBusy(true); setPinError(null);
-    try { await enter(await drawApi.verifyPin(code, pin)); }
+    try { await enter(await drawApi.verifyPin(code, pin, { isTest: isTestParam, testToken: testTokenParam })); }
     catch (e) {
       const de = toDrawError(e);
       // The server's own messages are Thai; show the player's language instead.
@@ -214,14 +225,17 @@ const PrizeDrawPlay: React.FC = () => {
     if (!tokenRef.current) return null;
     try {
       const cfg = await drawApi.config(tokenRef.current);
-      if (aliveRef.current) setConfig(cfg);
+      if (aliveRef.current) {
+        setConfig(cfg);
+        setThemeConfig(cfg.themeConfig ?? null);
+      }
       return cfg;
     } catch (e) {
       const de = toDrawError(e);
-      if (de.status === 401 || de.status === 403) { local.del(tokenKey); setPhase('expired'); }
+      if (de.status === 401 || de.status === 403) { tokenStore.del(tokenKey); setPhase('expired'); }
       return null;
     }
-  }, [tokenKey]);
+  }, [tokenKey, tokenStore]);
 
   // ---- the canvas scene ------------------------------------------------
   useEffect(() => {
@@ -405,7 +419,7 @@ const PrizeDrawPlay: React.FC = () => {
       if (!aliveRef.current) return;
       audioRef.current?.tensionStop();
       if (de.code === 'CATEGORY_EXHAUSTED') { refreshConfig(); setPhase('exhausted'); return; }
-      if (de.status === 401 || de.status === 403) { local.del(tokenKey); setPhase('expired'); return; }
+      if (de.status === 401 || de.status === 403) { tokenStore.del(tokenKey); setPhase('expired'); return; }
       // Slow Wi-Fi, a busy server: the box calms down and can be opened again.
       openLock.current = false;
       audioRef.current?.error();
@@ -455,11 +469,42 @@ const PrizeDrawPlay: React.FC = () => {
       <button className="draw-round" data-off={!sfxOn} aria-pressed={sfxOn} aria-label={T.soundEffects} title={T.soundEffects} onClick={toggleSfx}>🔔</button>
     </div>
   );
-  const title = config?.themeConfig?.title || T.title;
+  const activeThemeConfig = config?.themeConfig ?? themeConfig;
+  const title = activeThemeConfig?.title || T.title;
+  const backgroundLogoUrl = typeof activeThemeConfig?.backgroundLogoUrl === 'string' && activeThemeConfig.backgroundLogoUrl.trim()
+    ? activeThemeConfig.backgroundLogoUrl.trim()
+    : null;
   const special = result?.prize.tier === 'SPECIAL';
+  const isTest = isTestParam || !!config?.isTest || !!result?.isTest;
+
+  const brandLogo = (variant: 'hero' | 'scene') => (
+    <div
+      className={
+        variant === 'hero'
+          ? 'inline-flex items-center justify-center rounded-full bg-white/95 px-5 py-2 shadow-[0_6px_20px_rgba(0,0,0,0.28)] ring-2 ring-white/50'
+          : 'inline-flex items-center justify-center rounded-full bg-white/95 px-3.5 py-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.3)] ring-1 ring-white/60'
+      }
+    >
+      <img
+        src={logo}
+        alt="Mellow Play"
+        draggable={false}
+        className={variant === 'hero' ? 'h-9 sm:h-10 w-auto select-none' : 'h-7 sm:h-8 w-auto select-none'}
+      />
+    </div>
+  );
+
+  const testBadge = isTest ? (
+    <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-400/95 px-3.5 py-1.5 text-xs sm:text-sm font-extrabold text-amber-950 shadow-[0_4px_14px_rgba(0,0,0,0.3)]">
+      <FlaskConical size={15} strokeWidth={2.5} aria-hidden="true" />
+      <span>{T.testModeBadge}</span>
+    </div>
+  ) : null;
 
   const message = (text: string, retry?: boolean) => (
-    <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center">
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 pt-14 text-center">
+      {testBadge}
+      {brandLogo('hero')}
       {!use3d && <Santa className="w-36 draw-bob" />}
       <p className="text-xl font-bold drop-shadow">{text}</p>
       {retry && <button className="draw-btn" onClick={() => window.location.reload()}>{T.retry}</button>}
@@ -468,7 +513,37 @@ const PrizeDrawPlay: React.FC = () => {
 
   return (
     <div className={`draw-root ${shaking ? 'screen-shake' : ''}`} lang={lang} style={{ background: theme.background }}>
-      <div className="draw-layer" style={{ pointerEvents: 'none' }}><theme.Backdrop /></div>
+      <div className="draw-layer" style={{ pointerEvents: 'none' }}>
+        <theme.Backdrop />
+        {backgroundLogoUrl && (
+          <div
+            className="absolute left-1/2 flex items-center justify-center transition-opacity duration-500"
+            style={{
+              top: '44%',
+              transform: 'translate(-50%, -50%)',
+              // 62vw x 48vh (~29.8% of viewport area) keeps the event logo at 30% of the background space.
+              width: '62vw',
+              height: '48vh',
+              opacity: phase === 'pick' ? 0.88 : 0.38,
+            }}
+          >
+            <div
+              className="absolute inset-0"
+              style={{
+                background: 'radial-gradient(circle, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 68%)',
+                pointerEvents: 'none',
+              }}
+            />
+            <img
+              src={backgroundLogoUrl}
+              alt=""
+              draggable={false}
+              className="relative h-full w-full object-contain select-none"
+              style={{ filter: 'drop-shadow(0 8px 24px rgba(0, 0, 0, 0.3))' }}
+            />
+          </div>
+        )}
+      </div>
       <canvas ref={canvas3dRef} className="draw-layer" style={{ display: mode3d === 'off' ? 'none' : undefined }} />
       <canvas ref={canvasRef} className="draw-layer" style={{ pointerEvents: use3d ? 'none' : undefined }} />
 
@@ -488,13 +563,25 @@ const PrizeDrawPlay: React.FC = () => {
         {phase !== 'boot' && phase !== 'pick' && (
           <div className="absolute left-3 top-3" style={{ zIndex: 5 }}>{soundControls}</div>
         )}
+        {(phase === 'ready' || phase === 'opening' || phase === 'reveal') && (
+          <div className="absolute right-3 top-3" style={{ zIndex: 5, pointerEvents: 'none' }}>
+            {brandLogo('scene')}
+          </div>
+        )}
+        {(phase === 'ready' || phase === 'opening') && testBadge && (
+          <div className="absolute left-1/2 top-14 -translate-x-1/2 whitespace-nowrap sm:top-3" style={{ zIndex: 5, pointerEvents: 'none' }}>
+            {testBadge}
+          </div>
+        )}
         {phase !== 'boot' && mode3d === 'loading' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3" style={{ pointerEvents: 'none' }}>
             <div className="draw-spinner" />
           </div>
         )}
         {phase === 'boot' && (
-          <div className="absolute inset-0 flex items-center justify-center" style={{ pointerEvents: 'none' }}>
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4" style={{ pointerEvents: 'none' }}>
+            {testBadge}
+            {brandLogo('hero')}
             <div className="draw-spinner" />
           </div>
         )}
@@ -503,7 +590,9 @@ const PrizeDrawPlay: React.FC = () => {
         {phase === 'error' && message(T.retryNetwork, true)}
 
         {phase === 'pin' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 pt-14">
+            {testBadge}
+            {brandLogo('hero')}
             {!use3d && <Santa className="w-32 draw-bob" />}
             <div className="draw-card w-full max-w-xs p-6 text-center">
               <p className="text-xl font-bold mb-4">{T.pinTitle}</p>
@@ -521,7 +610,9 @@ const PrizeDrawPlay: React.FC = () => {
 
         {phase === 'categories' && config && (
           <div className="absolute inset-0 overflow-y-auto" style={{ pointerEvents: 'auto' }}>
-            <div className="mx-auto flex min-h-full w-full max-w-md flex-col items-center gap-4 px-5 py-8">
+            <div className="mx-auto flex min-h-full w-full max-w-md flex-col items-center gap-4 px-5 pt-16 pb-8 sm:pt-10">
+              {testBadge}
+              {brandLogo('hero')}
               {!use3d && <Santa className="w-32 draw-bob" />}
               <h1 className="text-center text-3xl font-extrabold drop-shadow">{title}</h1>
               <p className="text-center opacity-90">{thanks ? T.thanks : T.subtitle}</p>
@@ -569,7 +660,15 @@ const PrizeDrawPlay: React.FC = () => {
                 disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
             </div>
             <p className="absolute left-0 right-0 top-16 text-center text-lg font-bold drop-shadow" style={{ pointerEvents: 'none' }}>{T.pickGift}</p>
+            {testBadge && (
+              <div className="absolute left-0 right-0 top-24 flex justify-center" style={{ pointerEvents: 'none' }}>
+                {testBadge}
+              </div>
+            )}
             {!use3d && <Santa className="absolute bottom-0 left-2 w-28 draw-bob" />}
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2" style={{ pointerEvents: 'none' }}>
+              {brandLogo('scene')}
+            </div>
           </>
         )}
 
@@ -614,6 +713,14 @@ const PrizeDrawPlay: React.FC = () => {
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-5" style={{ pointerEvents: 'none' }}>
               <div className={`prize-card card-in w-full max-w-lg text-center ${special ? 'special' : ''}`}>
                 {special && <div className="-mt-9 mb-3 flex justify-center"><span className="prize-badge text-lg">★ {T.special} ★</span></div>}
+                {isTest && (
+                  <div className="mb-2 flex justify-center">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-100 px-3 py-1 text-xs font-extrabold text-amber-900">
+                      <FlaskConical size={14} strokeWidth={2.5} aria-hidden="true" />
+                      <span>{T.testModeResult}</span>
+                    </span>
+                  </div>
+                )}
                 <p className="mb-3 font-extrabold leading-tight"
                   style={{ fontSize: 'clamp(26px, 4vw, 36px)', color: '#d9480f', textShadow: '0 2px 0 rgba(255, 190, 90, 0.55)', textWrap: 'balance' } as React.CSSProperties}>{T.congrats}</p>
                 {result.prize.imageUrl ? (
@@ -640,7 +747,9 @@ const PrizeDrawPlay: React.FC = () => {
         )}
 
         {phase === 'exhausted' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 pt-14 text-center">
+            {testBadge}
+            {brandLogo('hero')}
             {!use3d && <Santa className="w-36 draw-bob" />}
             <p className="text-xl font-bold drop-shadow">{T.allClaimed}</p>
             <div className="flex flex-wrap justify-center gap-3">
