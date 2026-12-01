@@ -79,6 +79,7 @@ const PrizeDrawPlay: React.FC = () => {
   const [nickname, setNickname] = useState(() => store.get('draw_nickname') || '');
   const [thanks, setThanks] = useState(false);
   const [shaking, setShaking] = useState(false);
+  const [revealActionsReady, setRevealActionsReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [musicOn, setMusicOn] = useState(() => local.get('draw_music') !== '0');
   const [sfxOn, setSfxOn] = useState(() => local.get('draw_sfx') !== '0');
@@ -308,20 +309,27 @@ const PrizeDrawPlay: React.FC = () => {
   }, [phase, theme, stageCentre, mode3d]);
 
   // The reveal: burst shortly after the box pops, shake the screen for the big one.
+  // Keep the action buttons unclickable until the 5s showcase delay finishes so
+  // excited taps cannot accidentally skip seeing the prize.
   useEffect(() => {
-    if (phase !== 'reveal' || !result) return;
+    if (phase !== 'reveal' || !result) {
+      setRevealActionsReady(false);
+      return;
+    }
+    setRevealActionsReady(false);
     const tier = result.prize.tier;
     const c = stageCentre();
     audioRef.current?.reveal(tier);
     stage3dRef.current?.popHero();
     stage3dRef.current?.cheer();
     const t1 = setTimeout(() => sceneRef.current?.burst(c.x, c.y, tier), 160);
+    const tReady = setTimeout(() => setRevealActionsReady(true), 5000);
     let t2: ReturnType<typeof setTimeout> | undefined;
     if (tier === 'SPECIAL' && !prefersReducedMotion()) {
       setShaking(true);
       t2 = setTimeout(() => setShaking(false), 950);
     }
-    return () => { clearTimeout(t1); if (t2) clearTimeout(t2); setShaking(false); };
+    return () => { clearTimeout(t1); clearTimeout(tReady); if (t2) clearTimeout(t2); setShaking(false); };
   }, [phase, result, stageCentre]);
 
   // The tapped gift glides from where it was caught to the middle of the screen.
@@ -481,15 +489,15 @@ const PrizeDrawPlay: React.FC = () => {
     <div
       className={
         variant === 'hero'
-          ? 'inline-flex items-center justify-center rounded-full bg-white/95 px-5 py-2 shadow-[0_6px_20px_rgba(0,0,0,0.28)] ring-2 ring-white/50'
-          : 'inline-flex items-center justify-center rounded-full bg-white/95 px-3.5 py-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.3)] ring-1 ring-white/60'
+          ? 'inline-flex items-center justify-center rounded-full bg-white/95 px-6 py-2.5 shadow-[0_6px_20px_rgba(0,0,0,0.28)] ring-2 ring-white/50'
+          : 'inline-flex items-center justify-center rounded-full bg-white/95 px-5 py-2 shadow-[0_4px_14px_rgba(0,0,0,0.3)] ring-1 ring-white/60'
       }
     >
       <img
         src={logo}
         alt="Mellow Play"
         draggable={false}
-        className={variant === 'hero' ? 'h-9 sm:h-10 w-auto select-none' : 'h-7 sm:h-8 w-auto select-none'}
+        className={variant === 'hero' ? 'h-14 sm:h-[60px] w-auto select-none' : 'h-11 sm:h-12 w-auto select-none'}
       />
     </div>
   );
@@ -569,7 +577,7 @@ const PrizeDrawPlay: React.FC = () => {
           </div>
         )}
         {(phase === 'ready' || phase === 'opening') && testBadge && (
-          <div className="absolute left-1/2 top-14 -translate-x-1/2 whitespace-nowrap sm:top-3" style={{ zIndex: 5, pointerEvents: 'none' }}>
+          <div className="absolute left-1/2 top-20 -translate-x-1/2 whitespace-nowrap sm:top-4" style={{ zIndex: 5, pointerEvents: 'none' }}>
             {testBadge}
           </div>
         )}
@@ -666,7 +674,7 @@ const PrizeDrawPlay: React.FC = () => {
               </div>
             )}
             {!use3d && <Santa className="absolute bottom-0 left-2 w-28 draw-bob" />}
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2" style={{ pointerEvents: 'none' }}>
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2" style={{ pointerEvents: 'none' }}>
               {brandLogo('scene')}
             </div>
           </>
@@ -736,10 +744,29 @@ const PrizeDrawPlay: React.FC = () => {
                 <p className="text-3xl font-extrabold leading-tight">{result.prize.name}</p>
                 {result.prize.description && <p className="mt-1 text-base text-slate-600">{result.prize.description}</p>}
               </div>
-              <div className="card-in-late flex flex-wrap items-center justify-center gap-3" style={{ pointerEvents: 'auto' }}>
-                <button className="draw-btn gold" disabled={busy} onClick={nextRound}>{T.again}</button>
-                <button className="draw-btn ghost" disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
-                <button className="draw-btn ghost" disabled={busy} onClick={() => backToCategories(true)}>{T.finish}</button>
+              <div className="relative flex w-full items-center justify-center">
+                {!revealActionsReady && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
+                    <div
+                      className="h-3.5 w-56 sm:w-64 overflow-hidden rounded-full border border-white/50 p-0.5 backdrop-blur-sm"
+                      style={{ background: 'rgba(15, 23, 66, 0.55)', boxShadow: '0 4px 16px rgba(0, 0, 0, 0.35)' }}
+                    >
+                      <div
+                        className="countdown-fill h-full w-full rounded-full"
+                        style={{
+                          background: 'linear-gradient(90deg, #ffe27a, #ffb703, #ff8800)',
+                          boxShadow: '0 0 10px rgba(255, 210, 90, 0.75)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+                <div className="card-in-late flex flex-wrap items-center justify-center gap-3"
+                  style={{ pointerEvents: revealActionsReady ? 'auto' : 'none' }}>
+                  <button className="draw-btn gold" disabled={busy || !revealActionsReady} onClick={nextRound}>{T.again}</button>
+                  <button className="draw-btn ghost" disabled={busy || !revealActionsReady} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
+                  <button className="draw-btn ghost" disabled={busy || !revealActionsReady} onClick={() => backToCategories(true)}>{T.finish}</button>
+                </div>
               </div>
             </div>
             <div className={`flash ${special ? 'flash-special' : 'flash-soft'}`} />
