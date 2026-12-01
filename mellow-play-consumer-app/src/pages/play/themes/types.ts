@@ -31,6 +31,8 @@ export interface DrawThemeText {
   installBody: string;
   fullscreen: string;
   dismiss: string;
+  changeBox: string;
+  changeBoxHint: string;
 }
 
 /** A standing model placed on the ground, positioned in screen fractions so it fits any device. */
@@ -60,6 +62,8 @@ export interface Stage3DConfig {
   character: StageProp;
   props: StageProp[];
   light: { sky: number; ground: number; key: number; rim: number };
+  /** Glow colours put round falling gifts. Assigned at random, so a colour says nothing about the prize inside. */
+  auraColors: string[];
 }
 
 /**

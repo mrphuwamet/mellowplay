@@ -151,7 +151,8 @@ export const christmasTheme: DrawTheme = {
       { name: 'tree', x: 0.045, feet: 0.9, height: 0.52, z: -4, rotY: 0.3, minAspect: 0.9 },
       { name: 'tree', x: 0.955, feet: 0.9, height: 0.44, z: -5, rotY: -0.5, minAspect: 0.9 },
     ],
-    light: { sky: 0xcfe3ff, ground: 0x8a62b0, key: 0xfff0d2, rim: 0x8fb4ff },
+    light: { sky: 0xe4efff, ground: 0xa27bc8, key: 0xfff3d9, rim: 0x9fc0ff },
+    auraColors: ['#ffd25a', '#ff7aa8', '#6fd8ff', '#8dffa0', '#c58bff', '#ff9a4d'],
   },
   text: {
     title: 'จับรางวัลกับซานต้า',
@@ -178,5 +179,7 @@ export const christmasTheme: DrawTheme = {
     installBody: 'แตะปุ่มแชร์ (สี่เหลี่ยมมีลูกศรขึ้น) แล้วเลือก "เพิ่มลงในหน้าจอโฮม" จากนั้นเปิดจากไอคอนที่หน้าโฮม',
     fullscreen: 'เต็มจอ',
     dismiss: 'ปิด',
+    changeBox: 'เปลี่ยนกล่อง',
+    changeBoxHint: 'ยังไม่เปิดก็เปลี่ยนกล่องได้ แตะที่กล่องหรือกดปุ่มด้านล่าง',
   },
 };

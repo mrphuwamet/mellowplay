@@ -41,9 +41,12 @@ const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 interface Faller {
   obj: Object3D; model: number; size: number; baseX: number; z: number;
   vy: number; sway: number; swayRate: number; phase: number; spin: number; tilt: number; live: boolean;
+  /** Speed gusts: the fall speeds up and slows down on its own rhythm. */
+  gustAmp: number; gustRate: number; gustPhase: number;
+  aura: Sprite; auraMat: SpriteMaterial; auraColor: string;
 }
 
-type HeroState = 'none' | 'fly' | 'idle' | 'pop';
+type HeroState = 'none' | 'fly' | 'idle' | 'pop' | 'release';
 
 export class Stage3D {
   static supported(): boolean {
@@ -98,7 +101,7 @@ export class Stage3D {
     toPos: Vector3; toScale: number; tension: number; tensionTarget: number; pendingTarget: boolean;
   };
   private heroRect: { left: number; top: number; width: number; height: number } | null = null;
-  private pendingFrom: { pos: Vector3; quat: Quaternion; scale: number; model: number } | null = null;
+  private pendingFrom: { pos: Vector3; quat: Quaternion; scale: number; model: number; aura: string } | null = null;
 
   private constructor(canvas: HTMLCanvasElement, cfg: Stage3DConfig, source: Object3D, atlas: Texture, reduced: boolean) {
     this.canvas = canvas;
@@ -110,7 +113,7 @@ export class Stage3D {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.28;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
     // The palette is read as flat swatches: no mip-maps, or neighbouring colours bleed together.
@@ -119,20 +122,24 @@ export class Stage3D {
     atlas.minFilter = LinearFilter;
     atlas.magFilter = LinearFilter;
     this.atlas = atlas;
-    this.material = new MeshStandardMaterial({ map: atlas, roughness: 0.5, metalness: 0.02 });
+    // A little self-lighting from the palette itself lifts the shadowed sides, so nothing goes muddy.
+    this.material = new MeshStandardMaterial({ map: atlas, roughness: 0.45, metalness: 0.02, emissive: new Color(0xffffff), emissiveMap: atlas, emissiveIntensity: 0.12 });
 
     // lights: soft sky/ground fill, a warm key, and a cool rim so shapes pop off the dark sky
-    this.scene.add(new HemisphereLight(cfg.light.sky, cfg.light.ground, 1.05));
-    const key = new DirectionalLight(cfg.light.key, 2.3); key.position.set(3.5, 6, 6); this.scene.add(key);
-    const rim = new DirectionalLight(cfg.light.rim, 1.4); rim.position.set(-5, 3, -4); this.scene.add(rim);
+    this.scene.add(new HemisphereLight(cfg.light.sky, cfg.light.ground, 2.1));
+    const key = new DirectionalLight(cfg.light.key, 3.4); key.position.set(3.5, 6, 6); this.scene.add(key);
+    // A soft white fill from the other side of the camera, so faces turned away from the key are not dark.
+    const fill = new DirectionalLight(0xffffff, 1.4); fill.position.set(-3, 2, 7); this.scene.add(fill);
+    const rim = new DirectionalLight(cfg.light.rim, 1.8); rim.position.set(-5, 3, -4); this.scene.add(rim);
 
     this.camera.position.set(0, 0, CAM_Z);
     this.camera.lookAt(0, 0, 0);
 
     this.shadowTex = this.radialTexture([[0, 'rgba(0,0,0,0.55)'], [0.6, 'rgba(0,0,0,0.18)'], [1, 'rgba(0,0,0,0)']]);
-    this.glowTex = this.radialTexture([[0, 'rgba(255,248,200,1)'], [0.3, 'rgba(255,214,110,0.55)'], [1, 'rgba(255,200,80,0)']]);
+    // White, so each sprite can tint it to its own colour.
+    this.glowTex = this.radialTexture([[0, 'rgba(255,255,255,1)'], [0.32, 'rgba(255,255,255,0.5)'], [1, 'rgba(255,255,255,0)']]);
 
-    const glowMat = new SpriteMaterial({ map: this.glowTex, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
+    const glowMat = new SpriteMaterial({ map: this.glowTex, color: 0xffd66e, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 });
     const glow = new Sprite(glowMat); glow.visible = false; this.scene.add(glow);
     this.hero = {
       state: 'none', obj: null, mats: [], glow, model: 0, t: 0, fromPos: new Vector3(), fromQuat: new Quaternion(), fromScale: 1,
@@ -162,7 +169,11 @@ export class Stage3D {
     this.mode = mode;
     // Spread across the screen (not stacked above it) so a gift is catchable straight away;
     // the fade-in hides the pop.
-    if (mode === 'browse') { this.clearHero(); this.populate(false); }
+    if (mode === 'browse') {
+      // A box that was picked but not opened shrinks away (changing your mind); anything else is simply gone.
+      if (this.hero.obj && (this.hero.state === 'idle' || this.hero.state === 'fly')) this.releaseHero(); else this.clearHero();
+      this.populate(false);
+    }
   }
 
   /** Tell the stage where, on screen, the centre-stage gift should rest (the DOM anchor's rect). */
@@ -182,6 +193,15 @@ export class Stage3D {
     if (!h.obj || h.state === 'pop') return;
     h.state = 'pop'; h.t = 0;
     h.mats.forEach((m) => { m.transparent = true; });
+  }
+
+  /** Give the picked box back: it shrinks away so another can be chosen. */
+  releaseHero() {
+    const h = this.hero;
+    if (!h.obj || h.state === 'release') return;
+    h.state = 'release'; h.t = 0; h.tensionTarget = 0;
+    h.mats.forEach((m) => { m.transparent = true; });
+    this.pendingFrom = null;
   }
 
   clearHero() {
@@ -325,10 +345,19 @@ export class Stage3D {
       const model = idx % this.cfg.gifts.length;
       const obj = this.instance(this.cfg.gifts[model]);
       this.scene.add(obj);
-      this.fallers.push({ obj, model, size: 1, baseX: 0, z: 0, vy: 0, sway: 0, swayRate: 1, phase: 0, spin: 0, tilt: 0, live: false });
+      // The aura: a soft tinted glow behind the box. Its colour is drawn at random each time a box
+      // appears and has no link to what is inside, because the prize is not decided until it is opened.
+      const auraMat = new SpriteMaterial({ map: this.glowTex, color: 0xffffff, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.8 });
+      const aura = new Sprite(auraMat);
+      aura.scale.setScalar(3.4);
+      obj.add(aura);
+      this.fallers.push({
+        obj, model, size: 1, baseX: 0, z: 0, vy: 0, sway: 0, swayRate: 1, phase: 0, spin: 0, tilt: 0, live: false,
+        gustAmp: 0, gustRate: 1, gustPhase: 0, aura, auraMat, auraColor: '#ffffff',
+      });
     }
     // Remove extras on shrink.
-    while (this.fallers.length > n) { const f = this.fallers.pop()!; this.scene.remove(f.obj); }
+    while (this.fallers.length > n) { const f = this.fallers.pop()!; this.scene.remove(f.obj); f.auraMat.dispose(); }
     this.fallers.forEach((f, i) => this.spawn(f, fromTop ? this.visibleH(0) / 2 + 0.5 + (i / n) * this.visibleH(0) * 1.1 : null));
   }
 
@@ -337,7 +366,15 @@ export class Stage3D {
     f.size = this.giftBase() * rnd(0.85, 1.25);
     const halfW = this.visibleW(f.z) / 2 - f.size * 0.7;
     f.baseX = rnd(-Math.max(halfW, 0.2), Math.max(halfW, 0.2));
-    f.vy = rnd(0.55, 1.15) * (this.visibleH(0) / 9.4);
+    // Three speed classes plus gusts, so some boxes drift while others dart past, and each one
+    // speeds up and slows down as it falls.
+    const r = Math.random();
+    const [lo, hi] = r < 0.3 ? [0.55, 0.9] : r < 0.75 ? [1.1, 1.9] : [2.2, 3.3];
+    f.vy = rnd(lo, hi) * (this.visibleH(0) / 9.4);
+    f.gustAmp = rnd(0.25, 0.55); f.gustRate = rnd(0.5, 1.7); f.gustPhase = rnd(0, 6.28);
+    const colors = this.cfg.auraColors;
+    f.auraColor = colors[(Math.random() * colors.length) | 0];
+    f.auraMat.color.set(f.auraColor);
     f.sway = rnd(0.12, 0.4); f.swayRate = rnd(0.7, 1.4); f.phase = rnd(0, 6.28);
     f.spin = rnd(-0.7, 0.7); f.tilt = rnd(0.2, 0.5);
     const topY = this.visibleH(f.z) / 2 + f.size;
@@ -359,7 +396,7 @@ export class Stage3D {
       const rPx = Math.max((f.size * 0.62) / this.unitsPerPx(f.z), 40); // a fat-finger minimum
       if (Math.hypot(e.clientX - s.x, e.clientY - s.y) <= rPx) {
         f.live = false; f.obj.visible = false;
-        this.pendingFrom = { pos: f.obj.position.clone(), quat: f.obj.quaternion.clone(), scale: f.size, model: f.model };
+        this.pendingFrom = { pos: f.obj.position.clone(), quat: f.obj.quaternion.clone(), scale: f.size, model: f.model, aura: f.auraColor };
         if (this.heroRect) this.beginFly();
         this.onPick({ x: s.x, y: s.y, model: f.model });
         return;
@@ -381,7 +418,7 @@ export class Stage3D {
     obj.traverse((m) => {
       if ((m as Mesh).isMesh) {
         const mm = this.material.clone();
-        mm.emissive = new Color(0xffffff); mm.emissiveMap = this.atlas; mm.emissiveIntensity = 0;
+        mm.emissive = new Color(0xffffff); mm.emissiveMap = this.atlas; mm.emissiveIntensity = 0.12;
         (m as Mesh).material = mm; mats.push(mm);
       }
     });
@@ -390,6 +427,7 @@ export class Stage3D {
     h.obj = obj; h.mats = mats; h.model = from.model; h.state = 'fly'; h.t = 0;
     h.fromPos.copy(from.pos); h.fromQuat.copy(from.quat); h.fromScale = from.scale;
     this.applyHeroTarget(true);
+    (h.glow.material as SpriteMaterial).color.set(from.aura);
     h.glow.visible = true;
   }
 
@@ -456,7 +494,8 @@ export class Stage3D {
       if (!showFall || !f.live) { if (!f.live) continue; f.obj.visible = false; continue; }
       f.obj.visible = true;
       f.phase += dt * f.swayRate;
-      f.obj.position.y -= f.vy * dt;
+      f.obj.position.y -= f.vy * (1 + f.gustAmp * Math.sin(t * f.gustRate + f.gustPhase)) * dt;
+      f.auraMat.opacity = 0.75 + 0.2 * Math.sin(t * 2.3 + f.gustPhase);
       f.obj.position.x = f.baseX + Math.sin(f.phase) * f.sway;
       f.obj.rotation.y += f.spin * dt;
       f.obj.rotation.x = 0.35 + Math.sin(f.phase * 1.3) * f.tilt;
@@ -491,6 +530,20 @@ export class Stage3D {
     const k = h.tension;
     const calmQuat = new Quaternion().setFromEuler(new Euler(0.22, -0.4, 0));
     const glow = h.glow;
+
+    if (h.state === 'release') {
+      h.t += dt / 0.4;
+      const p = clamp(h.t, 0, 1);
+      const e = p * p;
+      h.obj.scale.setScalar(h.toScale * (1 - e));
+      h.obj.position.set(h.toPos.x, h.toPos.y + e * h.toScale * 0.5, h.toPos.z);
+      h.mats.forEach((m) => { m.opacity = 1 - p; });
+      glow.position.set(h.toPos.x, h.toPos.y, h.toPos.z - 0.6);
+      (glow.material as SpriteMaterial).opacity *= 1 - p;
+      if (p >= 1) this.clearHero();
+      return;
+    }
+
     glow.position.set(h.toPos.x, h.toPos.y, h.toPos.z - 0.6);
 
     if (h.state === 'fly') {

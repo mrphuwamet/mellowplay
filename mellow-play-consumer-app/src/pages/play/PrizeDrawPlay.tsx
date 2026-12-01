@@ -335,6 +335,15 @@ const PrizeDrawPlay: React.FC = () => {
     setPhase('pick');
   };
 
+  // Changing your mind: a box that has been picked but not opened costs nothing (no draw has been
+  // made yet), so it can simply be handed back and another chosen.
+  const cancelPick = () => {
+    if (phase !== 'ready' || openLock.current) return;
+    pickLock.current = false;
+    setPicked(null); setNotice(null);
+    setPhase('pick');
+  };
+
   const playOnce = async () => {
     const body = { categoryId: category!.id, idempotencyKey: keyRef.current, nickname: nickname.trim() || undefined };
     for (let attempt = 0; ; attempt++) {
@@ -510,7 +519,9 @@ const PrizeDrawPlay: React.FC = () => {
 
         {(phase === 'ready' || phase === 'opening') && picked && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-8 px-5">
-            <div ref={stageRef} className="relative" style={{ width: 'min(62vw, 300px)', aspectRatio: '1 / 1', willChange: 'transform' }}>
+            <div ref={stageRef} className="relative"
+              onClick={phase === 'ready' ? cancelPick : undefined}
+              style={{ width: 'min(62vw, 300px)', aspectRatio: '1 / 1', willChange: 'transform', cursor: phase === 'ready' ? 'pointer' : undefined }}>
               {!use3d && (
                 <>
                   <div className={`absolute stage-glow ${phase === 'opening' ? 'build' : 'calm'}`}
@@ -525,6 +536,12 @@ const PrizeDrawPlay: React.FC = () => {
             <button className="draw-btn gold big" disabled={phase === 'opening'} onClick={openGift}>
               {phase === 'opening' ? T.opening : T.openGift}
             </button>
+            {phase === 'ready' && (
+              <div className="-mt-3 flex flex-col items-center gap-2">
+                <button className="draw-btn ghost" style={{ padding: '8px 22px', fontSize: 16, boxShadow: 'none' }} onClick={cancelPick}>{T.changeBox}</button>
+                <p className="max-w-xs text-center text-xs opacity-80">{T.changeBoxHint}</p>
+              </div>
+            )}
           </div>
         )}
 
