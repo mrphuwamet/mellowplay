@@ -170,7 +170,7 @@ export class DrawController {
       const id = parseInt(c.req.param('id'));
       const ev = await repo.findEventById(id);
       if (!ev) return bad(c, 'ไม่พบกิจกรรม', 404);
-      const [categories, prizes] = await Promise.all([repo.listCategories(id), repo.listPrizesForEvent(id)]);
+      const [categories, prizes, awarded] = await Promise.all([repo.listCategories(id), repo.listPrizesForEvent(id), repo.awardedCounts(id)]);
       return c.json({
         success: true,
         event: stripPin(ev),
@@ -184,8 +184,16 @@ export class DrawController {
             ...k,
             totalWeight: total,
             drawable: live.length > 0,
+            // Counts for the whole category: what was loaded, what has gone, what is left.
+            totals: {
+              prizeTypes: mine.length,
+              initial: mine.reduce((s, p) => s + p.stock_initial, 0),
+              awarded: mine.reduce((s, p) => s + (awarded.get(p.id) ?? 0), 0),
+              remaining: mine.reduce((s, p) => s + p.stock, 0),
+            },
             prizes: mine.map((p) => ({
               ...p,
+              awarded: awarded.get(p.id) ?? 0,
               effectivePct: total > 0 && live.some((x) => x.id === p.id) ? Math.round((p.weight / total) * 10000) / 100 : 0,
             })),
           };
@@ -315,6 +323,24 @@ export class DrawController {
       if (b.effectTier !== undefined) f.effectTier = b.effectTier;
       if (b.isActive !== undefined) f.isActive = !!b.isActive;
       await repo.updatePrize(id, f);
+      return c.json({ success: true });
+    } catch (e: any) { return bad(c, e.message, 500); }
+  }
+
+  /** Body: { order: [prizeId, ...] } — must be exactly the category's current prizes. */
+  async reorderPrizes(c: C) {
+    try {
+      const repo = this.repo(c);
+      const categoryId = parseInt(c.req.param('id'));
+      if (!(await repo.findCategory(categoryId))) return bad(c, 'ไม่พบหมวด', 404);
+      const { order } = await c.req.json();
+      const current = await repo.listPrizeIds(categoryId);
+      const ids = Array.isArray(order) ? order.map((n: any) => parseInt(n)) : [];
+      // A reorder is a permutation of what exists: a stale screen that is missing a
+      // prize someone just added must not silently drop it from the order.
+      const same = ids.length === current.length && new Set(ids).size === ids.length && ids.every((i) => current.includes(i));
+      if (!same) return bad(c, 'รายการรางวัลเปลี่ยนไปแล้ว กรุณารีเฟรชแล้วลองใหม่', 409);
+      await repo.reorderPrizes(categoryId, ids);
       return c.json({ success: true });
     } catch (e: any) { return bad(c, e.message, 500); }
   }

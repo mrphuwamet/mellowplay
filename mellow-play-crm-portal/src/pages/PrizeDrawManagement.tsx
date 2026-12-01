@@ -7,13 +7,14 @@ import {
 import {
   Add as AddIcon, Delete as DeleteIcon, Edit as EditIcon, ContentCopy as CopyIcon,
   OpenInNew as OpenIcon, Refresh as RotateIcon, ArrowBack as BackIcon, CardGiftcard as GiftIcon,
-  AddPhotoAlternate as ImageIcon,
+  AddPhotoAlternate as ImageIcon, ArrowUpward as UpIcon, ArrowDownward as DownIcon, FileDownload as ExportIcon,
 } from '@mui/icons-material';
 import axios from 'axios';
 import { QRCodeSVG } from 'qrcode.react';
 import { API_URL, CONSUMER_APP_URL } from '../config';
 import { copyText } from '../utils/clipboard';
 import { uploadEditorImage } from '../utils/imageUpload';
+import { downloadCsv, CsvCell } from '../utils/csvExport';
 
 const API = `${API_URL}/api/v1/admin/prize-draw`;
 
@@ -37,11 +38,12 @@ interface DrawEventRow {
 interface Prize {
   id: number; name: string; description: string | null; image_url: string | null;
   stock: number; stock_initial: number; weight: number; effect_tier: 'STANDARD' | 'SPECIAL';
-  is_active: number; effectivePct: number;
+  is_active: number; effectivePct: number; sort_order: number; awarded: number;
 }
 interface Category {
   id: number; name: string; description: string | null; sort_order: number; is_active: number;
   drawable: boolean; totalWeight: number; prizes: Prize[];
+  totals: { prizeTypes: number; initial: number; awarded: number; remaining: number };
 }
 interface LogRow { id: number; category_name: string; prize_name: string; effect_tier: string; nickname: string | null; created_at: string }
 interface StockRow { id: number; name: string; stock: number; stockInitial: number }
@@ -54,6 +56,35 @@ const playUrl = (e: DrawEventRow) => `${CONSUMER_APP_URL}/play/${e.short_code}`;
 const errMsg = (e: any) => e?.response?.data?.message || e?.message || 'เกิดข้อผิดพลาด';
 // D1 stores UTC without a zone marker.
 const fmtTime = (s: string) => new Date(s.replace(' ', 'T') + 'Z').toLocaleString('th-TH');
+
+// A prize name that starts with = + - @ would be run as a formula when the file is opened in Excel.
+const safeCell = (v: string | null | undefined): string => {
+  const t = v ?? '';
+  return /^[=+\-@\t\r]/.test(t) ? `'${t}` : t;
+};
+
+/**
+ * The prize list as a spreadsheet: one row per prize in the order staff set,
+ * grouped by category, with a totals row per category. "แจกไปแล้ว" is counted
+ * from the draw history, not worked out from stock, so it stays right even if
+ * someone edited the stock by hand.
+ */
+function exportPrizeList(event: DrawEventRow, categories: Category[]) {
+  const headers = ['หมวด', 'ลำดับ', 'ชื่อรางวัล', 'ระดับเอฟเฟกต์', 'จำนวนตั้งต้น', 'แจกไปแล้ว', 'คงเหลือ', 'น้ำหนักโอกาส', 'โอกาสจริงตอนนี้ (%)', 'สถานะ'];
+  const rows: CsvCell[][] = [];
+  let grand = { initial: 0, awarded: 0, remaining: 0 };
+  for (const cat of categories) {
+    cat.prizes.forEach((p, i) => rows.push([
+      safeCell(cat.name), i + 1, safeCell(p.name), p.effect_tier === 'SPECIAL' ? 'รางวัลพิเศษ' : 'รางวัลทั่วไป',
+      p.stock_initial, p.awarded, p.stock, p.weight, p.stock > 0 && p.is_active ? p.effectivePct : 0, p.is_active ? 'เปิด' : 'ปิด',
+    ]));
+    rows.push([safeCell(cat.name) + ' (รวม)', '', `${cat.totals.prizeTypes} รายการ`, '', cat.totals.initial, cat.totals.awarded, cat.totals.remaining, '', '', '']);
+    grand = { initial: grand.initial + cat.totals.initial, awarded: grand.awarded + cat.totals.awarded, remaining: grand.remaining + cat.totals.remaining };
+  }
+  rows.push(['รวมทั้งกิจกรรม', '', '', '', grand.initial, grand.awarded, grand.remaining, '', '', '']);
+  const date = new Date().toISOString().slice(0, 10);
+  downloadCsv(`รายการของรางวัล-${event.name}-${date}`, headers, rows);
+}
 
 const PrizeDrawManagement: React.FC = () => {
   const [events, setEvents] = useState<DrawEventRow[]>([]);
@@ -166,6 +197,16 @@ const EventDetail: React.FC<{ id: number; onBack: () => void }> = ({ id, onBack 
     try { await fn(); setError(null); await load(); } catch (e) { setError(errMsg(e)); }
   };
 
+  // Swap a prize with its neighbour and save the whole category's order.
+  const movePrize = (cat: Category, prize: Prize, dir: -1 | 1) => {
+    const ids = cat.prizes.map((p) => p.id);
+    const i = ids.indexOf(prize.id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    act(() => axios.put(`${API}/categories/${cat.id}/prizes/order`, { order: ids }));
+  };
+
   if (!event) return <Box sx={{ p: 3 }}>{error ? <Alert severity="error">{error}</Alert> : <CircularProgress />}</Box>;
 
   const url = playUrl(event);
@@ -201,6 +242,13 @@ const EventDetail: React.FC<{ id: number; onBack: () => void }> = ({ id, onBack 
                 </Select>
               </FormControl>
               <Button size="small" onClick={() => setPinDialog(true)}>{event.has_pin ? 'เปลี่ยน/ลบ PIN' : 'ตั้ง PIN'}</Button>
+              <Button size="small" startIcon={<ExportIcon />} disabled={categories.every((c) => c.prizes.length === 0)}
+                onClick={() => exportPrizeList(event, categories)}>ส่งออกรายการรางวัล (CSV)</Button>
+            </Stack>
+            <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1.5 }}>
+              <Chip size="small" variant="outlined" label={`ตั้งต้น ${categories.reduce((s, c) => s + c.totals.initial, 0)} ชิ้น`} />
+              <Chip size="small" variant="outlined" color="primary" label={`แจกไปแล้ว ${categories.reduce((s, c) => s + c.totals.awarded, 0)}`} />
+              <Chip size="small" variant="outlined" color="success" label={`คงเหลือ ${categories.reduce((s, c) => s + c.totals.remaining, 0)}`} />
             </Stack>
             {event.status === 'active' && !anyDrawable && (
               <Alert severity="warning" sx={{ mt: 2 }}>กิจกรรมเปิดอยู่ แต่ยังไม่มีหมวดที่มีรางวัลเหลือให้จับ</Alert>
@@ -241,6 +289,7 @@ const EventDetail: React.FC<{ id: number; onBack: () => void }> = ({ id, onBack 
               onToggleCategory={(v) => act(() => axios.put(`${API}/categories/${cat.id}`, { isActive: v }))}
               onAddPrize={() => setPrizeDialog({ category: cat, prize: null })}
               onEditPrize={(p) => setPrizeDialog({ category: cat, prize: p })}
+              onMovePrize={(p, dir) => movePrize(cat, p, dir)}
               onTogglePrize={(p, v) => act(() => axios.put(`${API}/prizes/${p.id}`, { isActive: v }))}
               onDeletePrize={(p) => {
                 if (window.confirm(`ลบรางวัล "${p.name}"? (ประวัติเดิมยังอยู่)`)) act(() => axios.delete(`${API}/prizes/${p.id}`));
@@ -279,12 +328,16 @@ const CategoryCard: React.FC<{
   cat: Category;
   onEditCategory: () => void; onDeleteCategory: () => void; onToggleCategory: (v: boolean) => void;
   onAddPrize: () => void; onEditPrize: (p: Prize) => void; onTogglePrize: (p: Prize, v: boolean) => void; onDeletePrize: (p: Prize) => void;
-}> = ({ cat, onEditCategory, onDeleteCategory, onToggleCategory, onAddPrize, onEditPrize, onTogglePrize, onDeletePrize }) => (
+  onMovePrize: (p: Prize, dir: -1 | 1) => void;
+}> = ({ cat, onEditCategory, onDeleteCategory, onToggleCategory, onAddPrize, onEditPrize, onTogglePrize, onDeletePrize, onMovePrize }) => (
   <Paper sx={{ p: 2, opacity: cat.is_active ? 1 : 0.6 }}>
     <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" spacing={1}>
       <Box>
         <Typography fontWeight={700}>{cat.name}</Typography>
         {cat.description && <Typography variant="body2" color="text.secondary">{cat.description}</Typography>}
+        <Typography variant="caption" color="text.secondary">
+          {cat.totals.prizeTypes} รายการ · ตั้งต้น {cat.totals.initial} · แจกไปแล้ว {cat.totals.awarded} · คงเหลือ {cat.totals.remaining}
+        </Typography>
       </Box>
       <Stack direction="row" alignItems="center" spacing={0.5}>
         {cat.is_active && !cat.drawable && <Chip size="small" color="warning" label="ไม่มีรางวัลให้จับ" />}
@@ -298,14 +351,23 @@ const CategoryCard: React.FC<{
       <Table size="small" sx={{ mt: 1 }}>
         <TableHead>
           <TableRow>
-            <TableCell>รางวัล</TableCell><TableCell>เอฟเฟกต์</TableCell>
-            <TableCell align="right">สต็อก</TableCell><TableCell align="right">น้ำหนัก</TableCell>
+            <TableCell align="center" sx={{ width: 84 }}>ลำดับ</TableCell><TableCell>รางวัล</TableCell><TableCell>เอฟเฟกต์</TableCell>
+            <TableCell align="right">สต็อก</TableCell><TableCell align="right">แจกไปแล้ว</TableCell><TableCell align="right">น้ำหนัก</TableCell>
             <TableCell align="right">โอกาสจริงตอนนี้</TableCell><TableCell align="center">เปิด</TableCell><TableCell />
           </TableRow>
         </TableHead>
         <TableBody>
-          {cat.prizes.map((p) => (
+          {cat.prizes.map((p, idx) => (
             <TableRow key={p.id} sx={{ opacity: p.is_active ? 1 : 0.5 }}>
+              <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
+                <Stack direction="row" alignItems="center" justifyContent="center">
+                  <Typography variant="body2" fontWeight={700} sx={{ minWidth: 18 }}>{idx + 1}</Typography>
+                  <Stack>
+                    <IconButton size="small" sx={{ p: 0 }} disabled={idx === 0} onClick={() => onMovePrize(p, -1)}><UpIcon fontSize="inherit" /></IconButton>
+                    <IconButton size="small" sx={{ p: 0 }} disabled={idx === cat.prizes.length - 1} onClick={() => onMovePrize(p, 1)}><DownIcon fontSize="inherit" /></IconButton>
+                  </Stack>
+                </Stack>
+              </TableCell>
               <TableCell>
                 <Stack direction="row" spacing={1.5} alignItems="center">
                   {p.image_url
@@ -323,6 +385,7 @@ const CategoryCard: React.FC<{
                 </Typography>
                 <LinearProgress variant="determinate" value={p.stock_initial ? (p.stock / p.stock_initial) * 100 : 0} sx={{ height: 4, borderRadius: 2 }} />
               </TableCell>
+              <TableCell align="right">{p.awarded}</TableCell>
               <TableCell align="right">{p.weight}</TableCell>
               <TableCell align="right">{p.stock === 0 ? <Chip size="small" label="หมด" color="error" /> : `${p.effectivePct}%`}</TableCell>
               <TableCell align="center"><Switch size="small" checked={!!p.is_active} onChange={(_, v) => onTogglePrize(p, v)} /></TableCell>
@@ -333,7 +396,7 @@ const CategoryCard: React.FC<{
             </TableRow>
           ))}
           {cat.prizes.length === 0 && (
-            <TableRow><TableCell colSpan={7} sx={{ color: 'text.secondary' }}>ยังไม่มีรางวัลในหมวดนี้</TableCell></TableRow>
+            <TableRow><TableCell colSpan={9} sx={{ color: 'text.secondary' }}>ยังไม่มีรางวัลในหมวดนี้</TableCell></TableRow>
           )}
         </TableBody>
       </Table>

@@ -21,6 +21,7 @@ export interface DrawPrize {
   image_url: string | null;
   stock: number;
   stock_initial: number;
+  sort_order: number;
   weight: number;
   effect_tier: 'STANDARD' | 'SPECIAL';
   is_active: number;
@@ -180,7 +181,7 @@ export class DrawRepository {
   async listPrizesForEvent(eventId: number): Promise<DrawPrize[]> {
     const { results } = await this.db.prepare(`
       SELECT p.* FROM draw_prizes p JOIN draw_categories c ON c.id = p.category_id
-      WHERE c.event_id = ? ORDER BY p.id
+      WHERE c.event_id = ? ORDER BY p.sort_order, p.id
     `).bind(eventId).all();
     return results as unknown as DrawPrize[];
   }
@@ -195,10 +196,12 @@ export class DrawRepository {
     name: string; description: string | null; imageUrl: string | null;
     stock: number; weight: number; effectTier: string;
   }) {
+    // New prizes go to the end of their category's order.
     const r = await this.db.prepare(
-      `INSERT INTO draw_prizes (category_id, name, description, image_url, stock, stock_initial, weight, effect_tier)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(categoryId, f.name, f.description, f.imageUrl, f.stock, f.stock, f.weight, f.effectTier).run();
+      `INSERT INTO draw_prizes (category_id, name, description, image_url, stock, stock_initial, weight, effect_tier, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+         (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM draw_prizes WHERE category_id = ?))`
+    ).bind(categoryId, f.name, f.description, f.imageUrl, f.stock, f.stock, f.weight, f.effectTier, categoryId).run();
     return r.meta.last_row_id as number;
   }
 
@@ -220,6 +223,26 @@ export class DrawRepository {
     if (f.isActive !== undefined) { sets.push('is_active = ?'); vals.push(f.isActive ? 1 : 0); }
     if (!sets.length) return;
     await this.db.prepare(`UPDATE draw_prizes SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
+  }
+
+  /** How many times each prize has actually been given out (from the log, not from stock arithmetic). */
+  async awardedCounts(eventId: number): Promise<Map<number, number>> {
+    const { results } = await this.db.prepare(
+      'SELECT prize_id AS id, COUNT(*) AS n FROM draw_logs WHERE event_id = ? AND prize_id IS NOT NULL GROUP BY prize_id'
+    ).bind(eventId).all();
+    return new Map((results as any[]).map((r) => [r.id, r.n]));
+  }
+
+  /** Rewrites a category's order to match the given prize ids, in one batch. */
+  async reorderPrizes(categoryId: number, orderedIds: number[]) {
+    await this.db.batch(orderedIds.map((id, i) =>
+      this.db.prepare('UPDATE draw_prizes SET sort_order = ? WHERE id = ? AND category_id = ?').bind(i + 1, id, categoryId)
+    ));
+  }
+
+  async listPrizeIds(categoryId: number): Promise<number[]> {
+    const { results } = await this.db.prepare('SELECT id FROM draw_prizes WHERE category_id = ? ORDER BY sort_order, id').bind(categoryId).all();
+    return (results as any[]).map((r) => r.id);
   }
 
   async deletePrize(id: number) {

@@ -1147,6 +1147,7 @@ app.post  ('/api/v1/admin/prize-draw/events/:id/categories', (c) => drawControll
 app.put   ('/api/v1/admin/prize-draw/categories/:id',        (c) => drawController.updateCategory(c));
 app.delete('/api/v1/admin/prize-draw/categories/:id',        (c) => drawController.deleteCategory(c));
 app.post  ('/api/v1/admin/prize-draw/categories/:id/prizes', (c) => drawController.createPrize(c));
+app.put   ('/api/v1/admin/prize-draw/categories/:id/prizes/order', (c) => drawController.reorderPrizes(c));
 app.put   ('/api/v1/admin/prize-draw/prizes/:id',            (c) => drawController.updatePrize(c));
 app.delete('/api/v1/admin/prize-draw/prizes/:id',            (c) => drawController.deletePrize(c));
 

@@ -32,6 +32,24 @@ const store = {
   del: (k: string) => { try { sessionStorage.removeItem(k); } catch { /* private mode */ } },
 };
 
+const local = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  del: (k: string) => { try { localStorage.removeItem(k); } catch { /* private mode */ } },
+};
+
+const isStandalone = () =>
+  typeof window !== 'undefined' &&
+  (!!(navigator as any).standalone || (!!window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
+
+// iPadOS Safari reports itself as a Mac, so a touch screen is the tell.
+const isIOS = () =>
+  typeof navigator !== 'undefined' &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+const canFullscreen = () =>
+  typeof document !== 'undefined' && !!(document.documentElement.requestFullscreen || (document.documentElement as any).webkitRequestFullscreen);
+
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -53,6 +71,8 @@ const PrizeDrawPlay: React.FC = () => {
   const [shaking, setShaking] = useState(false);
   const [busy, setBusy] = useState(false);
   // 'loading' while the 3D models download; 'off' = no WebGL / load failed -> the 2D sprites take over.
+  const [hintOpen, setHintOpen] = useState(() => isIOS() && !isStandalone() && local.get('draw_install_dismissed') !== '1');
+  const [fsAvailable] = useState(() => !isStandalone() && canFullscreen());
   const [mode3d, setMode3d] = useState<'loading' | 'on' | 'off'>('loading');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -71,22 +91,60 @@ const PrizeDrawPlay: React.FC = () => {
 
   const T = theme.text;
 
-  // ---- page hygiene: private link, never indexed ----------------------
+  // ---- page hygiene: private link, never indexed, installable full screen ----------
   useEffect(() => {
     aliveRef.current = true;
-    const meta = document.createElement('meta');
-    meta.name = 'robots'; meta.content = 'noindex,nofollow';
-    document.head.appendChild(meta);
+    const restore: (() => void)[] = [];
+    const head = document.head;
+
+    const addMeta = (name: string, content: string) => {
+      const m = document.createElement('meta');
+      m.name = name; m.content = content;
+      head.appendChild(m);
+      restore.push(() => m.remove());
+    };
+    const setMeta = (name: string, content: string) => {
+      const el = head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+      if (!el) { addMeta(name, content); return; }
+      const prev = el.content; el.content = content;
+      restore.push(() => { el.content = prev; });
+    };
+
+    addMeta('robots', 'noindex,nofollow');
+
+    // "Add to Home Screen" for just this route: these are set while the game is open and put
+    // back afterwards, so the rest of the site never becomes a standalone app by accident.
+    setMeta('apple-mobile-web-app-capable', 'yes');
+    setMeta('mobile-web-app-capable', 'yes');
+    setMeta('apple-mobile-web-app-status-bar-style', 'black-translucent');
+    setMeta('apple-mobile-web-app-title', 'จับรางวัล');
+    setMeta('theme-color', '#0b1d4a');
+    // viewport-fit=cover lets the scene run under the notch / rounded corners; the UI layer
+    // keeps clear of them with safe-area insets (play.css).
+    const vp = head.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if (vp) {
+      const prev = vp.content;
+      if (!/viewport-fit/.test(prev)) vp.content = `${prev}, viewport-fit=cover`;
+      restore.push(() => { vp.content = prev; });
+    }
+    // This link's own manifest (see functions/play/[code]/manifest.webmanifest.ts): its start_url
+    // is this game, not the site's home page.
+    const manifest = head.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const prevHref = manifest?.getAttribute('href') ?? null;
+    const link = manifest || (() => { const l = document.createElement('link'); l.rel = 'manifest'; head.appendChild(l); return l; })();
+    link.setAttribute('href', `/play/${encodeURIComponent(code)}/manifest.webmanifest`);
+    restore.push(() => { if (prevHref === null) link.remove(); else link.setAttribute('href', prevHref); });
+
     const prevTitle = document.title;
     document.title = 'Mellow Play';
-    return () => { aliveRef.current = false; meta.remove(); document.title = prevTitle; };
-  }, []);
+    return () => { aliveRef.current = false; restore.forEach((f) => f()); document.title = prevTitle; };
+  }, [code]);
 
   // ---- entering ----------------------------------------------------------
   const enter = useCallback(async (token: string) => {
     const cfg = await drawApi.config(token);
     tokenRef.current = token;
-    store.set(tokenKey, token);
+    local.set(tokenKey, token);
     if (!aliveRef.current) return;
     setConfig(cfg);
     setTheme(getTheme(cfg.themeKey));
@@ -101,9 +159,9 @@ const PrizeDrawPlay: React.FC = () => {
         if (dead) return;
         setTheme(getTheme(info.themeKey));
         if (!info.open) { setPhase('closed'); return; }
-        const saved = store.get(tokenKey);
+        const saved = local.get(tokenKey);
         if (saved) {
-          try { await enter(saved); return; } catch { store.del(tokenKey); }
+          try { await enter(saved); return; } catch { local.del(tokenKey); }
         }
         if (dead) return;
         if (info.requiresPin) { setPhase('pin'); return; }
@@ -135,7 +193,7 @@ const PrizeDrawPlay: React.FC = () => {
       return cfg;
     } catch (e) {
       const de = toDrawError(e);
-      if (de.status === 401 || de.status === 403) { store.del(tokenKey); setPhase('expired'); }
+      if (de.status === 401 || de.status === 403) { local.del(tokenKey); setPhase('expired'); }
       return null;
     }
   }, [tokenKey]);
@@ -307,7 +365,7 @@ const PrizeDrawPlay: React.FC = () => {
     } catch (de: any) {
       if (!aliveRef.current) return;
       if (de.code === 'CATEGORY_EXHAUSTED') { refreshConfig(); setPhase('exhausted'); return; }
-      if (de.status === 401 || de.status === 403) { store.del(tokenKey); setPhase('expired'); return; }
+      if (de.status === 401 || de.status === 403) { local.del(tokenKey); setPhase('expired'); return; }
       // Slow Wi-Fi, a busy server: the box calms down and can be opened again.
       openLock.current = false;
       setNotice(de.network || de.code === 'BUSY' ? T.retryNetwork : de.message);
@@ -403,6 +461,21 @@ const PrizeDrawPlay: React.FC = () => {
               {!use3d && <Santa className="w-32 draw-bob" />}
               <h1 className="text-center text-3xl font-extrabold drop-shadow">{title}</h1>
               <p className="text-center opacity-90">{thanks ? T.thanks : T.subtitle}</p>
+              {hintOpen && (
+                <div className="draw-card w-full p-4 text-left">
+                  <p className="font-bold">{T.installTitle}</p>
+                  <p className="mt-1 text-sm opacity-90">{T.installBody}</p>
+                  <button className="draw-btn ghost mt-3" style={{ padding: '6px 16px', fontSize: 14, boxShadow: 'none' }}
+                    onClick={() => { local.set('draw_install_dismissed', '1'); setHintOpen(false); }}>{T.dismiss}</button>
+                </div>
+              )}
+              {fsAvailable && !hintOpen && (
+                <button className="draw-btn ghost" style={{ padding: '6px 18px', fontSize: 14, boxShadow: 'none' }}
+                  onClick={() => {
+                    const el: any = document.documentElement;
+                    (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
+                  }}>⛶ {T.fullscreen}</button>
+              )}
               <input
                 value={nickname} maxLength={40} placeholder={T.nicknameLabel}
                 onChange={(e) => setNickname(e.target.value)}
@@ -466,19 +539,21 @@ const PrizeDrawPlay: React.FC = () => {
               </div>
             )}
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-5" style={{ pointerEvents: 'none' }}>
-              <div className={`prize-card card-in w-full max-w-sm text-center ${special ? 'special' : ''}`}>
+              <div className={`prize-card card-in w-full max-w-lg text-center ${special ? 'special' : ''}`}>
                 {special && <div className="-mt-9 mb-3 flex justify-center"><span className="prize-badge text-lg">★ {T.special} ★</span></div>}
                 <p className="mb-2 text-sm font-semibold text-amber-700">{T.congrats}</p>
                 {result.prize.imageUrl ? (
                   <img src={result.prize.imageUrl} alt="" draggable={false}
-                    className="mx-auto mb-3 rounded-2xl bg-white object-contain"
-                    style={{ width: 'min(46vw, 190px)', height: 'min(46vw, 190px)' }} />
+                    className="mx-auto mb-4 rounded-3xl bg-white object-contain shadow-lg"
+                    // As large as the screen allows: the picture is the payoff, so it is sized
+                    // by the shorter of width and height rather than a fixed small box.
+                    style={{ width: 'min(78vw, 46vh, 420px)', height: 'min(78vw, 46vh, 420px)' }} />
                 ) : (
                   <div className="mx-auto mb-3 flex items-center justify-center text-7xl"
-                    style={{ width: 'min(40vw, 150px)', height: 'min(40vw, 150px)' }}>🎁</div>
+                    style={{ width: 'min(60vw, 30vh, 240px)', height: 'min(60vw, 30vh, 240px)', fontSize: 'min(30vw, 15vh, 120px)' }}>🎁</div>
                 )}
-                <p className="text-2xl font-extrabold leading-tight">{result.prize.name}</p>
-                {result.prize.description && <p className="mt-1 text-sm text-slate-600">{result.prize.description}</p>}
+                <p className="text-3xl font-extrabold leading-tight">{result.prize.name}</p>
+                {result.prize.description && <p className="mt-1 text-base text-slate-600">{result.prize.description}</p>}
               </div>
               <div className="card-in-late flex flex-wrap items-center justify-center gap-3" style={{ pointerEvents: 'auto' }}>
                 <button className="draw-btn gold" disabled={busy} onClick={nextRound}>{T.again}</button>

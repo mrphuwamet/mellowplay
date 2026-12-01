@@ -27,6 +27,10 @@ export interface DrawThemeText {
   expired: string;
   retryNetwork: string;
   thanks: string;
+  installTitle: string;
+  installBody: string;
+  fullscreen: string;
+  dismiss: string;
 }
 
 /** A standing model placed on the ground, positioned in screen fractions so it fits any device. */
