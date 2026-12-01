@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import './play.css';
 import { Scene, PickInfo } from './scene';
 import type { Stage3D } from './stage3d';
-import { getTheme, DrawTheme } from './themes';
+import { getTheme, DrawTheme, Lang } from './themes';
 import { drawApi, toDrawError, newIdempotencyKey, DrawConfig, DrawCategory, DrawResult } from './api';
 
 /**
@@ -89,7 +89,10 @@ const PrizeDrawPlay: React.FC = () => {
   const keyRef = useRef('');
   const pickHandler = useRef<(i: PickInfo) => void>(() => {});
 
-  const T = theme.text;
+  // Language: Thai by default (the events are Thai), remembered on this device once changed.
+  const [lang, setLangState] = useState<Lang>(() => (local.get('draw_lang') === 'en' ? 'en' : 'th'));
+  const setLang = (l: Lang) => { setLangState(l); local.set('draw_lang', l); };
+  const T = theme.text[lang];
 
   // ---- page hygiene: private link, never indexed, installable full screen ----------
   useEffect(() => {
@@ -181,7 +184,8 @@ const PrizeDrawPlay: React.FC = () => {
     try { await enter(await drawApi.verifyPin(code, pin)); }
     catch (e) {
       const de = toDrawError(e);
-      setPinError(de.network ? T.retryNetwork : de.message);
+      // The server's own messages are Thai; show the player's language instead.
+      setPinError(de.network ? T.retryNetwork : de.status === 401 ? T.pinWrong : de.status === 429 ? T.pinTooMany : de.status === 403 ? T.closed : T.genericError);
     } finally { if (aliveRef.current) setBusy(false); }
   };
 
@@ -377,7 +381,7 @@ const PrizeDrawPlay: React.FC = () => {
       if (de.status === 401 || de.status === 403) { local.del(tokenKey); setPhase('expired'); return; }
       // Slow Wi-Fi, a busy server: the box calms down and can be opened again.
       openLock.current = false;
-      setNotice(de.network || de.code === 'BUSY' ? T.retryNetwork : de.message);
+      setNotice(de.network || de.code === 'BUSY' ? T.retryNetwork : T.genericError);
       setPhase('ready');
     }
   };
@@ -422,17 +426,29 @@ const PrizeDrawPlay: React.FC = () => {
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center">
       {!use3d && <Santa className="w-36 draw-bob" />}
       <p className="text-xl font-bold drop-shadow">{text}</p>
-      {retry && <button className="draw-btn" onClick={() => window.location.reload()}>ลองใหม่</button>}
+      {retry && <button className="draw-btn" onClick={() => window.location.reload()}>{T.retry}</button>}
     </div>
   );
 
   return (
-    <div className={`draw-root ${shaking ? 'screen-shake' : ''}`} style={{ background: theme.background }}>
+    <div className={`draw-root ${shaking ? 'screen-shake' : ''}`} lang={lang} style={{ background: theme.background }}>
       <div className="draw-layer" style={{ pointerEvents: 'none' }}><theme.Backdrop /></div>
       <canvas ref={canvas3dRef} className="draw-layer" style={{ display: mode3d === 'off' ? 'none' : undefined }} />
       <canvas ref={canvasRef} className="draw-layer" style={{ pointerEvents: use3d ? 'none' : undefined }} />
 
       <div className="draw-ui">
+        {(phase === 'pin' || phase === 'categories' || phase === 'closed' || phase === 'expired' || phase === 'error' || phase === 'exhausted') && (
+          <div className="absolute right-3 top-3 flex overflow-hidden rounded-full border-2 border-white/80"
+            style={{ zIndex: 5, background: 'rgba(20, 30, 90, 0.78)', boxShadow: '0 4px 14px rgba(0,0,0,0.35)' }} role="group" aria-label="Language">
+            {(['th', 'en'] as Lang[]).map((l) => (
+              <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l}
+                className="px-4 py-1.5 text-sm font-bold"
+                style={{ color: lang === l ? '#3b2a00' : '#fff', background: lang === l ? 'linear-gradient(180deg,#ffd25a,#f0a000)' : 'transparent', border: 0, cursor: 'pointer' }}>
+                {l === 'th' ? 'ไทย' : 'EN'}
+              </button>
+            ))}
+          </div>
+        )}
         {phase !== 'boot' && mode3d === 'loading' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3" style={{ pointerEvents: 'none' }}>
             <div className="draw-spinner" />
@@ -558,7 +574,8 @@ const PrizeDrawPlay: React.FC = () => {
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 px-5" style={{ pointerEvents: 'none' }}>
               <div className={`prize-card card-in w-full max-w-lg text-center ${special ? 'special' : ''}`}>
                 {special && <div className="-mt-9 mb-3 flex justify-center"><span className="prize-badge text-lg">★ {T.special} ★</span></div>}
-                <p className="mb-2 text-sm font-semibold text-amber-700">{T.congrats}</p>
+                <p className="mb-3 font-extrabold leading-tight"
+                  style={{ fontSize: 'clamp(26px, 4vw, 36px)', color: '#d9480f', textShadow: '0 2px 0 rgba(255, 190, 90, 0.55)', textWrap: 'balance' } as React.CSSProperties}>{T.congrats}</p>
                 {result.prize.imageUrl ? (
                   <img src={result.prize.imageUrl} alt="" draggable={false}
                     className="mx-auto mb-4 rounded-3xl bg-white object-contain shadow-lg"

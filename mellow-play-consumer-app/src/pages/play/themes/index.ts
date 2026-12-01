@@ -6,4 +6,4 @@ const THEMES: Record<string, DrawTheme> = { christmas: christmasTheme };
 
 /** Unknown keys fall back to the default rather than breaking a live event. */
 export const getTheme = (key: string | undefined | null): DrawTheme => (key && THEMES[key]) || christmasTheme;
-export type { DrawTheme } from './types';
+export type { DrawTheme, Lang } from './types';

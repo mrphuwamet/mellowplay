@@ -6,6 +6,8 @@ export interface GiftPalette {
   ribbon: [string, string];
 }
 
+export type Lang = 'th' | 'en';
+
 export interface DrawThemeText {
   title: string;
   subtitle: string;
@@ -33,6 +35,10 @@ export interface DrawThemeText {
   dismiss: string;
   changeBox: string;
   changeBoxHint: string;
+  pinWrong: string;
+  pinTooMany: string;
+  retry: string;
+  genericError: string;
 }
 
 /** A standing model placed on the ground, positioned in screen fractions so it fits any device. */
@@ -97,5 +103,6 @@ export interface DrawTheme {
   paintGift(ctx: CanvasRenderingContext2D, size: number, palette: GiftPalette): void;
   Character: React.FC<{ className?: string }>;
   stage3d?: Stage3DConfig;
-  text: DrawThemeText;
+  /** All wording, per language. Names typed in the CRM (categories, prizes) are shown as entered. */
+  text: Record<Lang, DrawThemeText>;
 }
