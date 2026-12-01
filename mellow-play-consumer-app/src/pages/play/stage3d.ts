@@ -1,11 +1,12 @@
 import {
-  AdditiveBlending, CanvasTexture, Color, DirectionalLight, DoubleSide, Euler, Group, HemisphereLight, LinearFilter,
+  AdditiveBlending, Bone, CanvasTexture, Color, DirectionalLight, DoubleSide, Euler, Group, HemisphereLight, LinearFilter,
   Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Quaternion,
-  Scene as ThreeScene, SphereGeometry, SRGBColorSpace, Sprite, SpriteMaterial, Texture, TextureLoader, ACESFilmicToneMapping,
-  Vector3, WebGLRenderer,
+  Scene as ThreeScene, Skeleton, SphereGeometry, SRGBColorSpace, Sprite, SpriteMaterial, Texture, TextureLoader,
+  ACESFilmicToneMapping, Vector3, WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Stage3DConfig, StageProp } from './themes/types';
+import { buildRiggedCharacter, RiggedKind } from './rig3d';
 
 /**
  * The game's 3D layer (Three.js): the falling gift boxes, the centre-stage gift,
@@ -68,6 +69,7 @@ export class Stage3D {
   onFlyerTrail: ((info: { x: number; y: number; dir: 1 | -1; scalePx: number; dt: number }) => void) | null = null;
   onTreeTap: ((info: { x: number; y: number; topX: number; topY: number }) => void) | null = null;
   onCharacterTap: ((info: { x: number; y: number }) => void) | null = null;
+  onSnowmanTap: ((info: { x: number; y: number }) => void) | null = null;
 
   private renderer: WebGLRenderer;
   private scene = new ThreeScene();
@@ -92,16 +94,17 @@ export class Stage3D {
   private fallScale = 0;
 
   // standing models
+  private skeletons: Skeleton[] = [];
   private character: {
     obj: Object3D; spec: StageProp; shadow: Mesh; baseScale: number; baseY: number; hop: number;
-    eyelids: Mesh[]; blinkTimer: number; blinkT: number; doubleBlink: boolean;
+    bones?: Record<string, Bone>; eyelids: Mesh[]; blinkTimer: number; blinkT: number; doubleBlink: boolean;
   } | null = null;
   private props: {
     obj: Object3D; spec: StageProp; shadow: Mesh; baseScale: number; baseY: number;
-    wobble: number; star?: Object3D; lightMat?: MeshStandardMaterial;
+    wobble: number; star?: Object3D; lightMat?: MeshStandardMaterial; bones?: Record<string, Bone>;
   }[] = [];
   private flyer: {
-    group: Group; pullers: { obj: Object3D; baseX: number; baseZ: number }[]; sleighGlow: Sprite;
+    group: Group; pullers: { obj: Object3D; baseX: number; baseZ: number; bones?: Record<string, Bone> }[]; sleighGlow: Sprite;
     state: 'wait' | 'fly'; t: number; wait: number; dir: 1 | -1;
     scale: number; baseY: number; halfSpan: number; z: number; seconds: number;
   } | null = null;
@@ -261,6 +264,7 @@ export class Stage3D {
     this.onFlyerTrail = null;
     this.onTreeTap = null;
     this.onCharacterTap = null;
+    this.onSnowmanTap = null;
     this.clearHero();
     this.scene.traverse((o) => {
       const m = o as Mesh;
@@ -268,6 +272,8 @@ export class Stage3D {
       const mat = m.material as Material | Material[] | undefined;
       if (Array.isArray(mat)) mat.forEach((x) => x.dispose()); else mat?.dispose();
     });
+    this.skeletons.forEach((s) => s.dispose());
+    this.skeletons.length = 0;
     this.material.dispose(); this.atlas.dispose(); this.shadowTex.dispose(); this.glowTex.dispose();
     // No forceContextLoss(): React may hand the same <canvas> to the next stage, and a
     // forcibly lost context cannot be reused.
@@ -318,9 +324,18 @@ export class Stage3D {
 
   // ---- scenery ----------------------------------------------------------
 
+  private instantiateOrRig(name: string): { obj: Object3D; bones?: Record<string, Bone> } {
+    if (name === 'santa' || name === 'snowman' || name === 'reindeer') {
+      const rig = buildRiggedCharacter(this.source, name as RiggedKind, this.material);
+      this.skeletons.push(rig.skeleton);
+      return { obj: rig.obj, bones: rig.bones };
+    }
+    return { obj: this.instance(name) };
+  }
+
   private buildStanding() {
     const c = this.cfg.character;
-    const obj = this.instance(c.name);
+    const { obj, bones: charBones } = this.instantiateOrRig(c.name);
     const shadow = this.makeShadow();
     const eyelids: Mesh[] = [];
     if (c.name === 'santa') {
@@ -330,20 +345,22 @@ export class Stage3D {
       const uv = lidGeo.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.95, 0.64);
       lidGeo.translate(0, -0.042, 0);
+      const headBone = charBones?.head;
+      const headOffset = headBone ? [0.04, 0.55, 0.02] : [0, 0, 0];
       for (const [ex, ey, ez, ry] of [[-0.058, 0.562, 0.34, -0.32], [0.193, 0.562, 0.34, 0.32]] as const) {
         const lid = new Mesh(lidGeo, this.material);
-        lid.position.set(ex, ey, ez);
+        lid.position.set(ex - headOffset[0], ey - headOffset[1], ez - headOffset[2]);
         lid.rotation.y = ry;
         lid.scale.set(1.05, 0.01, 0.55);
         lid.visible = false;
-        obj.add(lid);
+        (headBone || obj).add(lid);
         eyelids.push(lid);
       }
     }
     this.scene.add(obj, shadow);
-    this.character = { obj, spec: c, shadow, baseScale: 1, baseY: 0, hop: 0, eyelids, blinkTimer: rnd(2.0, 4.0), blinkT: 0, doubleBlink: false };
+    this.character = { obj, spec: c, shadow, baseScale: 1, baseY: 0, hop: 0, bones: charBones, eyelids, blinkTimer: rnd(2.0, 4.0), blinkT: 0, doubleBlink: false };
     for (const spec of this.cfg.props) {
-      const o = this.instance(spec.name);
+      const { obj: o, bones } = this.instantiateOrRig(spec.name);
       const s = this.makeShadow();
       let star: Object3D | undefined;
       let lightMat: MeshStandardMaterial | undefined;
@@ -361,7 +378,7 @@ export class Stage3D {
         }
       }
       this.scene.add(o, s);
-      this.props.push({ obj: o, spec, shadow: s, baseScale: 1, baseY: 0, wobble: 0, star, lightMat });
+      this.props.push({ obj: o, spec, shadow: s, baseScale: 1, baseY: 0, wobble: 0, star, lightMat, bones });
     }
     const fl = this.cfg.flyer;
     if (fl) {
@@ -370,12 +387,12 @@ export class Stage3D {
       group.rotation.order = 'YXZ';
       group.add(this.instance(fl.body));
       const pullers = fl.pullers.map((name, i) => {
-        const o = this.instance(name);
+        const { obj: o, bones } = this.instantiateOrRig(name);
         const baseX = i % 2 === 0 ? -0.3 : 0.3;
         const baseZ = 1.3 + Math.floor(i / 2) * 0.9;
         o.position.set(baseX, 0, baseZ);
         group.add(o);
-        return { obj: o, baseX, baseZ };
+        return { obj: o, baseX, baseZ, bones };
       });
       const sleighGlowMat = new SpriteMaterial({
         map: this.glowTex, color: 0xffe07d, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.78,
@@ -525,7 +542,20 @@ export class Stage3D {
       }
     }
 
-    // 3. Interactive Christmas trees (nearest to camera first)
+    // 3. Interactive Snowman (foreground, in front of right tree)
+    const snowmen = this.props.filter((p) => p.spec.name === 'snowman' && p.obj.visible);
+    for (const sm of snowmen) {
+      const feet = this.worldToScreen(new Vector3(sm.obj.position.x, sm.baseY, sm.spec.z));
+      const hPx = sm.baseScale / this.unitsPerPx(sm.spec.z);
+      const halfW = Math.max(hPx * 0.42, 40);
+      if (Math.abs(e.clientX - feet.x) <= halfW && e.clientY >= feet.y - hPx - 18 && e.clientY <= feet.y + 20) {
+        sm.wobble = 1;
+        this.onSnowmanTap?.({ x: feet.x, y: feet.y - hPx * 0.55 });
+        return;
+      }
+    }
+
+    // 4. Interactive Christmas trees (nearest to camera first)
     const trees = this.props.filter((p) => p.spec.name === 'tree' && p.obj.visible).sort((a, b) => b.spec.z - a.spec.z);
     for (const tr of trees) {
       const feet = this.worldToScreen(new Vector3(tr.obj.position.x, tr.baseY, tr.spec.z));
@@ -644,33 +674,44 @@ export class Stage3D {
     }
     // After a pause, fallers that went inactive come back on the next browse via populate().
 
-    // standing models: smooth organic life + blinking + interactive tree bounce
+    // standing models: articulated bone animations + blinking + interactive props
     if (this.character) {
       const c = this.character;
       const sway = Math.sin(t * 1.05);
-      const breathe = Math.sin(t * 1.9) * 0.016 + Math.sin(t * 0.95) * 0.006;
+      const breathe = Math.sin(t * 1.9) * 0.015;
       let hop = 0;
       let hopStretch = 0;
       let hopTwist = 0;
+      let cheerEnv = 0;
       if (c.hop > 0) {
         c.hop = Math.max(0, c.hop - dt / 1.45);
         const u = 1 - c.hop;
-        // Two smooth raised-cosine arches instead of a sharp abs(sin) floor bounce.
         const wave = 0.5 - 0.5 * Math.cos(u * Math.PI * 4);
-        const env = Math.sin(u * Math.PI);
-        hop = wave * 0.28 * env * c.baseScale;
-        hopStretch = (wave * 0.08 - 0.025) * env;
-        hopTwist = Math.sin(u * Math.PI * 6) * 0.14 * env;
+        cheerEnv = Math.sin(u * Math.PI);
+        hop = wave * 0.28 * cheerEnv * c.baseScale;
+        hopStretch = (wave * 0.08 - 0.025) * cheerEnv;
+        hopTwist = Math.sin(u * Math.PI * 6) * 0.14 * cheerEnv;
       }
       const sy = 1 + breathe + hopStretch;
       const sx = 1 / Math.sqrt(sy);
       c.obj.scale.set(c.baseScale * sx, c.baseScale * sy, c.baseScale * sx);
       c.obj.position.y = c.baseY + hop;
-      c.obj.rotation.y = c.spec.rotY + sway * 0.11 + Math.sin(t * 0.42) * 0.04 + hopTwist;
-      c.obj.rotation.z = Math.sin(t * 1.25) * 0.032 + hopTwist * 0.35;
-      c.obj.rotation.x = Math.sin(t * 1.7) * 0.024;
+      c.obj.rotation.y = c.spec.rotY + sway * 0.06 + hopTwist * 0.5;
       const shScale = Math.max(0.72, 1 - (hop / Math.max(c.baseScale, 0.001)) * 0.7);
       c.shadow.scale.set(c.baseScale * 0.75 * shScale, c.baseScale * 0.3 * shScale, 1);
+
+      const b = c.bones;
+      if (b) {
+        b.spine?.rotation.set(Math.sin(t * 1.9) * 0.035 + cheerEnv * 0.07, sway * 0.06, Math.sin(t * 1.15) * 0.045);
+        b.head?.rotation.set(
+          Math.sin(t * 1.9 - 0.5) * 0.055 - cheerEnv * 0.08,
+          Math.sin(t * 0.85) * 0.18 + Math.sin(t * 0.37) * 0.06,
+          Math.sin(t * 1.3) * 0.065 + cheerEnv * Math.sin(t * 11) * 0.09,
+        );
+        // Santa waves his raised left arm and swings his right arm naturally.
+        b.armL?.rotation.set(Math.cos(t * 2.7) * 0.09, 0, Math.sin(t * 2.7) * 0.18 + cheerEnv * Math.sin(t * 13) * 0.36);
+        b.armR?.rotation.set(-Math.sin(t * 1.9) * 0.12 + cheerEnv * Math.sin(t * 11) * 0.42, 0, -0.05 - Math.abs(Math.sin(t * 1.9)) * 0.06 - cheerEnv * 0.28);
+      }
 
       // Eyelid blink
       if (c.eyelids.length) {
@@ -699,28 +740,59 @@ export class Stage3D {
 
     this.props.forEach((p, i) => {
       if (!p.obj.visible) return;
+      const b = p.bones;
       if (p.wobble > 0) {
-        p.wobble = Math.max(0, p.wobble - dt / 1.45);
-        const env = p.wobble * p.wobble;
-        const phase = (1 - p.wobble) * Math.PI * 6;
-        const bounce = 1 + Math.sin(phase * 1.5) * 0.075 * env;
-        p.obj.rotation.y = p.spec.rotY + Math.sin(t * 0.6 + i) * 0.05 + Math.sin(phase * 0.5) * 0.12 * env;
-        p.obj.rotation.z = Math.sin(phase) * 0.15 * env;
-        p.obj.rotation.x = Math.cos(phase * 0.8) * 0.065 * env;
-        p.obj.scale.set(p.baseScale / Math.sqrt(bounce), p.baseScale * bounce, p.baseScale / Math.sqrt(bounce));
-        if (p.star) p.star.rotation.y = (1 - p.wobble) * Math.PI * 4;
-        if (p.lightMat) p.lightMat.emissiveIntensity = 0.16 + 0.92 * env * (0.65 + 0.35 * Math.sin(t * 22));
+        if (p.spec.name === 'snowman') {
+          p.wobble = Math.max(0, p.wobble - dt / 1.25);
+          const u = 1 - p.wobble;
+          const env = Math.sin(u * Math.PI);
+          const hopWave = 0.5 - 0.5 * Math.cos(u * Math.PI * 4);
+          const hop = hopWave * 0.28 * env * p.baseScale;
+          const stretch = 1 + (hopWave * 0.1 - 0.03) * env;
+          p.obj.position.y = p.baseY + hop;
+          p.obj.rotation.y = p.spec.rotY + u * Math.PI * 2;
+          p.obj.rotation.z = Math.sin(u * Math.PI * 6) * 0.1 * env;
+          p.obj.rotation.x = 0;
+          p.obj.scale.set(p.baseScale / Math.sqrt(stretch), p.baseScale * stretch, p.baseScale / Math.sqrt(stretch));
+          const shScale = Math.max(0.7, 1 - (hop / Math.max(p.baseScale, 0.001)) * 0.7);
+          p.shadow.scale.set(p.baseScale * 0.75 * shScale, p.baseScale * 0.3 * shScale, 1);
+          if (b) {
+            b.torso?.rotation.set(Math.sin(u * Math.PI * 4) * 0.08 * env, 0, Math.sin(u * Math.PI * 6) * 0.12 * env);
+            b.head?.rotation.set(Math.sin(u * Math.PI * 6) * 0.22 * env, Math.sin(u * Math.PI * 4) * 0.18 * env, Math.cos(u * Math.PI * 6) * 0.12 * env);
+            b.armL?.rotation.set(0, 0, Math.sin(u * Math.PI * 8) * 0.55 * env);
+            b.armR?.rotation.set(0, 0, -Math.sin(u * Math.PI * 8) * 0.55 * env);
+          }
+        } else {
+          p.wobble = Math.max(0, p.wobble - dt / 1.45);
+          const env = p.wobble * p.wobble;
+          const phase = (1 - p.wobble) * Math.PI * 6;
+          const bounce = 1 + Math.sin(phase * 1.5) * 0.075 * env;
+          p.obj.rotation.y = p.spec.rotY + Math.sin(t * 0.6 + i) * 0.05 + Math.sin(phase * 0.5) * 0.12 * env;
+          p.obj.rotation.z = Math.sin(phase) * 0.15 * env;
+          p.obj.rotation.x = Math.cos(phase * 0.8) * 0.065 * env;
+          p.obj.scale.set(p.baseScale / Math.sqrt(bounce), p.baseScale * bounce, p.baseScale / Math.sqrt(bounce));
+          if (p.star) p.star.rotation.y = (1 - p.wobble) * Math.PI * 4;
+          if (p.lightMat) p.lightMat.emissiveIntensity = 0.16 + 0.92 * env * (0.65 + 0.35 * Math.sin(t * 22));
+        }
       } else {
+        p.obj.position.y = p.baseY;
         p.obj.rotation.y = p.spec.rotY + Math.sin(t * 0.6 + i) * 0.05;
         p.obj.rotation.z = 0;
         p.obj.rotation.x = 0;
         p.obj.scale.setScalar(p.baseScale);
+        p.shadow.scale.set(p.baseScale * 0.75, p.baseScale * 0.3, 1);
+        if (b && p.spec.name === 'snowman') {
+          b.torso?.rotation.set(Math.sin(t * 1.8) * 0.03, 0, Math.sin(t * 1.35) * 0.06);
+          b.head?.rotation.set(Math.sin(t * 1.8 - 0.5) * 0.05, Math.sin(t * 0.9 + 1) * 0.16, Math.cos(t * 1.35) * 0.08);
+          b.armL?.rotation.set(0, 0, Math.sin(t * 2.4) * 0.22);
+          b.armR?.rotation.set(0, 0, -Math.sin(t * 2.4 + 0.9) * 0.22);
+        }
         if (p.star) p.star.rotation.y = 0;
         if (p.lightMat) p.lightMat.emissiveIntensity = 0.16;
       }
     });
 
-    // The sleigh crosses the sky along a smooth arc with galloping reindeer and a shimmering comet tail.
+    // The sleigh crosses the sky along a smooth arc with articulated galloping reindeer and a shimmering comet tail.
     const fl = this.flyer;
     if (fl) {
       if (fl.state === 'wait') {
@@ -738,13 +810,23 @@ export class Stage3D {
         fl.group.rotation.x = -Math.cos(p * Math.PI) * 0.065 - Math.cos(fl.t * 1.35) * 0.045;
         fl.group.rotation.z = Math.sin(fl.t * 1.35) * 0.035 * fl.dir;
         fl.pullers.forEach((pr, i) => {
-          const stride = fl.t * 5.2 + i * 0.85;
+          const stride = fl.t * 5.6 + i * 0.9;
           const lift = Math.sin(stride);
           const lunge = Math.cos(stride);
-          pr.obj.position.set(pr.baseX, lift * 0.13 + 0.06, pr.baseZ + lunge * 0.08);
-          pr.obj.rotation.set(-lunge * 0.24, 0, Math.sin(stride * 0.5 + i) * 0.05);
-          const stretch = 1 + lift * 0.04;
-          pr.obj.scale.set(1 / Math.sqrt(stretch), stretch, 1);
+          pr.obj.position.set(pr.baseX, lift * 0.1 + 0.05, pr.baseZ + lunge * 0.07);
+          const b = pr.bones;
+          if (b) {
+            pr.obj.rotation.set(0, 0, Math.sin(stride * 0.5 + i) * 0.04);
+            b.torso?.rotation.set(-lunge * 0.14, 0, 0);
+            b.legFL?.rotation.set(Math.sin(stride) * 0.72 - 0.16, 0, 0);
+            b.legFR?.rotation.set(Math.sin(stride + 0.45) * 0.72 - 0.16, 0, 0);
+            b.legBL?.rotation.set(-Math.sin(stride - 0.75) * 0.66 + 0.16, 0, 0);
+            b.legBR?.rotation.set(-Math.sin(stride - 0.3) * 0.66 + 0.16, 0, 0);
+            b.neck?.rotation.set(Math.cos(stride) * 0.16 + 0.05, Math.sin(stride * 0.5) * 0.08, 0);
+            b.tail?.rotation.set(Math.sin(stride * 2) * 0.24, 0, Math.cos(stride * 1.5) * 0.16);
+          } else {
+            pr.obj.rotation.set(-lunge * 0.24, 0, Math.sin(stride * 0.5 + i) * 0.05);
+          }
         });
         const glowPulse = 1.45 + Math.sin(fl.t * 10) * 0.2;
         fl.sleighGlow.scale.setScalar(glowPulse);

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { FlaskConical } from 'lucide-react';
+import { Bell, FlaskConical, Gift, Music } from 'lucide-react';
 import './play.css';
 import { Scene, PickInfo } from './scene';
 import type { Stage3D } from './stage3d';
@@ -79,7 +79,6 @@ const PrizeDrawPlay: React.FC = () => {
   const [nickname, setNickname] = useState(() => store.get('draw_nickname') || '');
   const [thanks, setThanks] = useState(false);
   const [shaking, setShaking] = useState(false);
-  const [jolting, setJolting] = useState(false);
   const [tapCount, setTapCount] = useState(0);
   const [revealActionsReady, setRevealActionsReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -105,7 +104,6 @@ const PrizeDrawPlay: React.FC = () => {
   const keyRef = useRef('');
   const tapCountRef = useRef(0);
   const targetTapsRef = useRef(7);
-  const joltTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pickHandler = useRef<(i: PickInfo) => void>(() => {});
 
   // Language: Thai by default (the events are Thai), remembered on this device once changed.
@@ -159,7 +157,7 @@ const PrizeDrawPlay: React.FC = () => {
 
     const prevTitle = document.title;
     document.title = 'Mellow Play';
-    return () => { aliveRef.current = false; if (joltTimerRef.current) clearTimeout(joltTimerRef.current); restore.forEach((f) => f()); document.title = prevTitle; };
+    return () => { aliveRef.current = false; restore.forEach((f) => f()); document.title = prevTitle; };
   }, [code]);
 
   // ---- sound ----------------------------------------------------------------
@@ -282,6 +280,10 @@ const PrizeDrawPlay: React.FC = () => {
         stage.onCharacterTap = (info) => {
           audioRef.current?.click();
           sceneRef.current?.santaSparkle(info.x, info.y);
+        };
+        stage.onSnowmanTap = (info) => {
+          audioRef.current?.snowman();
+          sceneRef.current?.snowmanSparkle(info.x, info.y);
         };
         stage.start();
         stage3dRef.current = stage;
@@ -493,16 +495,6 @@ const PrizeDrawPlay: React.FC = () => {
         { duration: 220, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.2)' },
       );
     }
-
-    if (progress >= 0.4 && !prefersReducedMotion()) {
-      if (joltTimerRef.current) clearTimeout(joltTimerRef.current);
-      setJolting(false);
-      requestAnimationFrame(() => {
-        if (!aliveRef.current) return;
-        setJolting(true);
-        joltTimerRef.current = setTimeout(() => { if (aliveRef.current) setJolting(false); }, 140);
-      });
-    }
   };
 
   const nextRound = async () => {
@@ -544,8 +536,12 @@ const PrizeDrawPlay: React.FC = () => {
   const Santa = theme.Character;
   const soundControls = (
     <div className="flex gap-2" style={{ pointerEvents: 'auto' }}>
-      <button className="draw-round" data-off={!musicOn} aria-pressed={musicOn} aria-label={T.soundMusic} title={T.soundMusic} onClick={toggleMusic}>🎵</button>
-      <button className="draw-round" data-off={!sfxOn} aria-pressed={sfxOn} aria-label={T.soundEffects} title={T.soundEffects} onClick={toggleSfx}>🔔</button>
+      <button className="draw-round" data-off={!musicOn} aria-pressed={musicOn} aria-label={T.soundMusic} title={T.soundMusic} onClick={toggleMusic}>
+        <Music size={18} strokeWidth={2.4} aria-hidden="true" />
+      </button>
+      <button className="draw-round" data-off={!sfxOn} aria-pressed={sfxOn} aria-label={T.soundEffects} title={T.soundEffects} onClick={toggleSfx}>
+        <Bell size={18} strokeWidth={2.4} aria-hidden="true" />
+      </button>
     </div>
   );
   const activeThemeConfig = config?.themeConfig ?? themeConfig;
@@ -561,14 +557,14 @@ const PrizeDrawPlay: React.FC = () => {
       className={
         variant === 'hero'
           ? 'inline-flex items-center justify-center rounded-full bg-white/95 px-6 py-2.5 shadow-[0_6px_20px_rgba(0,0,0,0.28)] ring-2 ring-white/50'
-          : 'inline-flex items-center justify-center rounded-full bg-white/95 px-5 py-2 shadow-[0_4px_14px_rgba(0,0,0,0.3)] ring-1 ring-white/60'
+          : 'inline-flex items-center justify-center rounded-full bg-white/95 px-4 sm:px-5 py-1.5 sm:py-2 shadow-[0_4px_14px_rgba(0,0,0,0.3)] ring-1 ring-white/60'
       }
     >
       <img
         src={logo}
         alt="Mellow Play"
         draggable={false}
-        className={variant === 'hero' ? 'h-14 sm:h-[60px] w-auto select-none' : 'h-11 sm:h-12 w-auto select-none'}
+        className={variant === 'hero' ? 'h-14 sm:h-[60px] w-auto select-none' : 'h-10 sm:h-12 w-auto select-none'}
       />
     </div>
   );
@@ -591,8 +587,8 @@ const PrizeDrawPlay: React.FC = () => {
   );
 
   return (
-    <div className={`draw-root ${shaking ? 'screen-shake' : jolting ? 'tap-jolt' : ''}`} lang={lang} style={{ background: theme.background }}>
-      <div className="draw-layer" style={{ pointerEvents: 'none' }}>
+    <div className={`draw-root ${shaking ? 'screen-shake' : ''}`} lang={lang} style={{ background: theme.background }}>
+      <div className="draw-layer" style={{ pointerEvents: 'none', zIndex: 0 }}>
         <theme.Backdrop />
         {backgroundLogoUrl && (
           <div
@@ -623,10 +619,10 @@ const PrizeDrawPlay: React.FC = () => {
           </div>
         )}
       </div>
-      <canvas ref={canvas3dRef} className="draw-layer" style={{ display: mode3d === 'off' ? 'none' : undefined }} />
-      <canvas ref={canvasRef} className="draw-layer" style={{ pointerEvents: use3d ? 'none' : undefined }} />
+      <canvas ref={canvas3dRef} className="draw-layer" style={{ zIndex: 1, display: mode3d === 'off' ? 'none' : undefined }} />
+      <canvas ref={canvasRef} className="draw-layer" style={{ zIndex: 2, pointerEvents: use3d ? 'none' : undefined }} />
 
-      <div className="draw-ui">
+      <div className="draw-ui" style={{ zIndex: 10 }}>
         {(phase === 'pin' || phase === 'categories' || phase === 'closed' || phase === 'expired' || phase === 'error' || phase === 'exhausted') && (
           <div className="absolute right-3 top-3 flex overflow-hidden rounded-full border-2 border-white/80"
             style={{ zIndex: 5, background: 'rgba(20, 30, 90, 0.78)', boxShadow: '0 4px 14px rgba(0,0,0,0.35)' }} role="group" aria-label="Language">
@@ -640,7 +636,7 @@ const PrizeDrawPlay: React.FC = () => {
           </div>
         )}
         {phase !== 'boot' && phase !== 'pick' && (
-          <div className="absolute left-3 top-3" style={{ zIndex: 5 }}>{soundControls}</div>
+          <div className="absolute left-1/2 top-3 -translate-x-1/2" style={{ zIndex: 5 }}>{soundControls}</div>
         )}
         {(phase === 'ready' || phase === 'opening' || phase === 'reveal') && (
           <div className="absolute right-3 top-3" style={{ zIndex: 5, pointerEvents: 'none' }}>
@@ -648,7 +644,7 @@ const PrizeDrawPlay: React.FC = () => {
           </div>
         )}
         {(phase === 'ready' || phase === 'opening') && testBadge && (
-          <div className="absolute left-1/2 top-20 -translate-x-1/2 whitespace-nowrap sm:top-4" style={{ zIndex: 5, pointerEvents: 'none' }}>
+          <div className="absolute left-1/2 top-16 -translate-x-1/2 whitespace-nowrap" style={{ zIndex: 5, pointerEvents: 'none' }}>
             {testBadge}
           </div>
         )}
@@ -732,10 +728,10 @@ const PrizeDrawPlay: React.FC = () => {
 
         {phase === 'pick' && (
           <>
-            <div className="absolute left-0 right-0 top-0 flex items-start justify-between gap-3 p-4" style={{ pointerEvents: 'none' }}>
-              <div className="draw-card px-4 py-2 font-bold" style={{ pointerEvents: 'auto' }}>{category?.name}</div>
-              {soundControls}
-              <button className="draw-btn ghost" style={{ padding: '8px 18px', fontSize: 15, pointerEvents: 'auto' }}
+            <div className="absolute left-0 right-0 top-0 grid grid-cols-[1fr_auto_1fr] items-center gap-2 p-3 sm:p-4" style={{ pointerEvents: 'none' }}>
+              <div className="draw-card max-w-full justify-self-start truncate px-3.5 py-2 text-sm sm:text-base font-bold" style={{ pointerEvents: 'auto' }}>{category?.name}</div>
+              <div className="justify-self-center">{soundControls}</div>
+              <button className="draw-btn ghost justify-self-end whitespace-nowrap" style={{ padding: '8px 16px', fontSize: 15, pointerEvents: 'auto' }}
                 disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
             </div>
             <p className="absolute left-0 right-0 top-16 text-center text-lg font-bold drop-shadow" style={{ pointerEvents: 'none' }}>{T.pickGift}</p>
@@ -774,15 +770,31 @@ const PrizeDrawPlay: React.FC = () => {
               )}
             </div>
             {notice && <p className="max-w-xs rounded-2xl bg-black/30 px-4 py-2 text-center text-sm font-semibold">{notice}</p>}
-            <button className="draw-btn gold big" style={{ pointerEvents: 'auto' }} disabled={phase === 'opening'} onClick={openGift}>
-              {phase === 'opening' ? T.opening : T.openGift}
-            </button>
-            {phase === 'ready' && (
-              <div className="-mt-3 flex flex-col items-center gap-2" style={{ pointerEvents: 'auto' }}>
-                <button className="draw-btn ghost" style={{ padding: '8px 22px', fontSize: 16 }} onClick={cancelPick}>{T.changeBox}</button>
+            <div
+              aria-hidden={phase !== 'ready'}
+              className={`flex flex-col items-center gap-5 transition-opacity duration-200 ${phase === 'ready' ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+              style={{ pointerEvents: 'none' }}
+            >
+              <button
+                className="draw-btn gold big"
+                style={{ pointerEvents: phase === 'ready' ? 'auto' : 'none' }}
+                disabled={phase !== 'ready'}
+                onClick={openGift}
+              >
+                {T.openGift}
+              </button>
+              <div className="flex flex-col items-center gap-2">
+                <button
+                  className="draw-btn ghost"
+                  disabled={phase !== 'ready'}
+                  style={{ padding: '8px 22px', fontSize: 16, pointerEvents: phase === 'ready' ? 'auto' : 'none' }}
+                  onClick={cancelPick}
+                >
+                  {T.changeBox}
+                </button>
                 <p className="max-w-xs text-center text-xs opacity-80">{T.changeBoxHint}</p>
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -816,8 +828,10 @@ const PrizeDrawPlay: React.FC = () => {
                     // by the shorter of width and height rather than a fixed small box.
                     style={{ width: 'min(78vw, 46vh, 420px)', height: 'min(78vw, 46vh, 420px)' }} />
                 ) : (
-                  <div className="mx-auto mb-3 flex items-center justify-center text-7xl"
-                    style={{ width: 'min(60vw, 30vh, 240px)', height: 'min(60vw, 30vh, 240px)', fontSize: 'min(30vw, 15vh, 120px)' }}>🎁</div>
+                  <div className="mx-auto mb-3 flex items-center justify-center rounded-3xl bg-amber-50"
+                    style={{ width: 'min(60vw, 30vh, 240px)', height: 'min(60vw, 30vh, 240px)' }}>
+                    <Gift size={96} strokeWidth={1.6} className="text-amber-500" aria-hidden="true" />
+                  </div>
                 )}
                 <p className="text-3xl font-extrabold leading-tight">{result.prize.name}</p>
                 {result.prize.description && <p className="mt-1 text-base text-slate-600">{result.prize.description}</p>}

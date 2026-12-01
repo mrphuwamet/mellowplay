@@ -224,6 +224,14 @@ export class Scene {
     this.radial(x, y, Math.round(18 * q), 35, 145, ['#ffe27a', '#fff6c2', '#ffffff', '#ff9ec7'], 0.5, 1.05, 8.5, 25, K_SPARKLE);
   }
 
+  /** Frosty icy-blue and snow sparkles when tapping the snowman. */
+  snowmanSparkle(x: number, y: number) {
+    const q = this.quality;
+    this.ring(x, y, 95, 0.42, '#bfe3ff');
+    this.radial(x, y, Math.round(18 * q), 35, 155, ['#ffffff', '#bfe3ff', '#7ae7d4', '#ffe27a'], 0.55, 1.1, 8.5, 25, K_SPARKLE);
+    this.radial(x, y, Math.round(14 * q), 30, 130, ['#ffffff', '#bfe3ff'], 0.45, 0.9, 4.5, 40, K_DOT);
+  }
+
   /** Punchy escalating burst when repeatedly tapping the chosen gift box. */
   tapBurst(x: number, y: number, progress: number) {
     const q = this.quality;

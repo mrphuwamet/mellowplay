@@ -199,7 +199,7 @@ function firework(ctx: Ctx, dest: AudioNode, t: number, vel: number) {
 
 // ---------------------------------------------------------------- effects
 
-export type SfxName = 'click' | 'pick' | 'release' | 'revealStandard' | 'revealSpecial' | 'error' | 'tree' | 'crack';
+export type SfxName = 'click' | 'pick' | 'release' | 'revealStandard' | 'revealSpecial' | 'error' | 'tree' | 'snowman' | 'crack';
 
 export function playSfx(ctx: Ctx, dest: AudioNode, name: SfxName, t: number) {
   switch (name) {
@@ -247,6 +247,11 @@ export function playSfx(ctx: Ctx, dest: AudioNode, name: SfxName, t: number) {
       ['E5', 'G5', 'B5', 'D6', 'G6'].forEach((n, i) => bell(ctx, dest, t + i * 0.045, midi(n), 0.35, 0.24));
       shaker(ctx, dest, t + 0.04, 0.14);
       shaker(ctx, dest, t + 0.16, 0.12);
+      break;
+    case 'snowman':
+      // playful frosty hop arpeggio
+      ['G5', 'C6', 'E6', 'G6'].forEach((n, i) => bell(ctx, dest, t + i * 0.055, midi(n), 0.28, 0.28));
+      shaker(ctx, dest, t + 0.02, 0.12);
       break;
     case 'crack':
       thump(ctx, dest, t, 0.52);
@@ -513,6 +518,7 @@ export class GameAudio {
   release() { this.sfx('release'); }
   error() { this.sfx('error'); }
   tree() { this.sfx('tree'); }
+  snowman() { this.sfx('snowman'); }
   crack() { this.sfx('crack'); }
 
   tap(progress: number) {
