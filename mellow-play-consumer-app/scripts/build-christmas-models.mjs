@@ -50,6 +50,8 @@ const SPEC = {
   gift_6: { from: ['WBA_Prop_GiftBag_01'], mode: 'center' },
   santa: { from: ['WBA_Character_Santa'], mode: 'base' },
   snowman: { from: ['WBA_Character_Snowman'], mode: 'base' },
+  reindeer: { from: ['WBA_Character_Reindeer'], mode: 'base' },
+  sleigh: { from: ['WBA_Vehicle_SantaSleigh'], mode: 'base' },
   tree: {
     from: [
       'WBA_Environment_ChristmasTree_Tree', 'WBA_Environment_ChristmasTree_Star',

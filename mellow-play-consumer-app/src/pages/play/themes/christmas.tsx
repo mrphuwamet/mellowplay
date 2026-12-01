@@ -147,11 +147,12 @@ export const christmasTheme: DrawTheme = {
     // and two trees sit far back on the hills.
     character: { name: 'santa', x: 0.11, feet: 0.985, height: 0.34, z: 1.2, rotY: 0.45 },
     props: [
-      { name: 'snowman', x: 0.9, feet: 0.975, height: 0.24, z: 0.6, rotY: -0.45, minAspect: 0.9 },
-      { name: 'tree', x: 0.045, feet: 0.9, height: 0.52, z: -4, rotY: 0.3, minAspect: 0.9 },
-      { name: 'tree', x: 0.955, feet: 0.9, height: 0.44, z: -5, rotY: -0.5, minAspect: 0.9 },
+      { name: 'snowman', x: 0.9, feet: 0.975, height: 0.24, z: 0.6, rotY: -0.45 },
+      { name: 'tree', x: 0.045, feet: 0.9, height: 0.52, z: -4, rotY: 0.3 },
+      { name: 'tree', x: 0.955, feet: 0.9, height: 0.44, z: -5, rotY: -0.5 },
     ],
     light: { sky: 0xe4efff, ground: 0xa27bc8, key: 0xfff3d9, rim: 0x9fc0ff },
+    flyer: { body: 'sleigh', pullers: ['reindeer', 'reindeer'], height: 0.19, y: 0.21, z: -1.2, seconds: 10 },
     auraColors: ['#ffd25a', '#ff7aa8', '#6fd8ff', '#8dffa0', '#c58bff', '#ff9a4d'],
   },
   text: {

@@ -62,6 +62,19 @@ export interface Stage3DConfig {
   character: StageProp;
   props: StageProp[];
   light: { sky: number; ground: number; key: number; rim: number };
+  /** Something that flies across the sky now and then, back and forth (Christmas: Santa's sleigh and reindeer). */
+  flyer?: {
+    body: string;
+    /** Models placed in front of the body, pulling it. */
+    pullers: string[];
+    /** Body height as a fraction of screen height, and its screen-height position (0 = top). */
+    height: number;
+    y: number;
+    /** Depth; keep it behind the falling gifts and in front of the far scenery. */
+    z: number;
+    /** Seconds to cross the screen. */
+    seconds: number;
+  };
   /** Glow colours put round falling gifts. Assigned at random, so a colour says nothing about the prize inside. */
   auraColors: string[];
 }

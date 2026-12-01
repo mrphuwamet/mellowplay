@@ -474,12 +474,12 @@ const PrizeDrawPlay: React.FC = () => {
                 <div className="draw-card w-full p-4 text-left">
                   <p className="font-bold">{T.installTitle}</p>
                   <p className="mt-1 text-sm opacity-90">{T.installBody}</p>
-                  <button className="draw-btn ghost mt-3" style={{ padding: '6px 16px', fontSize: 14, boxShadow: 'none' }}
+                  <button className="draw-btn ghost mt-3" style={{ padding: '6px 16px', fontSize: 14 }}
                     onClick={() => { local.set('draw_install_dismissed', '1'); setHintOpen(false); }}>{T.dismiss}</button>
                 </div>
               )}
               {fsAvailable && !hintOpen && (
-                <button className="draw-btn ghost" style={{ padding: '6px 18px', fontSize: 14, boxShadow: 'none' }}
+                <button className="draw-btn ghost" style={{ padding: '6px 18px', fontSize: 14 }}
                   onClick={() => {
                     const el: any = document.documentElement;
                     (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
@@ -509,7 +509,7 @@ const PrizeDrawPlay: React.FC = () => {
           <>
             <div className="absolute left-0 right-0 top-0 flex items-start justify-between gap-3 p-4" style={{ pointerEvents: 'none' }}>
               <div className="draw-card px-4 py-2 font-bold" style={{ pointerEvents: 'auto' }}>{category?.name}</div>
-              <button className="draw-btn ghost" style={{ padding: '8px 18px', fontSize: 15, boxShadow: 'none', pointerEvents: 'auto' }}
+              <button className="draw-btn ghost" style={{ padding: '8px 18px', fontSize: 15, pointerEvents: 'auto' }}
                 disabled={busy} onClick={() => backToCategories(false)}>{T.changeCategory}</button>
             </div>
             <p className="absolute left-0 right-0 top-16 text-center text-lg font-bold drop-shadow" style={{ pointerEvents: 'none' }}>{T.pickGift}</p>
@@ -538,7 +538,7 @@ const PrizeDrawPlay: React.FC = () => {
             </button>
             {phase === 'ready' && (
               <div className="-mt-3 flex flex-col items-center gap-2">
-                <button className="draw-btn ghost" style={{ padding: '8px 22px', fontSize: 16, boxShadow: 'none' }} onClick={cancelPick}>{T.changeBox}</button>
+                <button className="draw-btn ghost" style={{ padding: '8px 22px', fontSize: 16 }} onClick={cancelPick}>{T.changeBox}</button>
                 <p className="max-w-xs text-center text-xs opacity-80">{T.changeBoxHint}</p>
               </div>
             )}

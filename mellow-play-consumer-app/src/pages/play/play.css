@@ -37,7 +37,14 @@
 .draw-btn:disabled { opacity: 0.65; cursor: default; }
 .draw-btn.big { font-size: 22px; padding: 18px 38px; }
 .draw-btn.gold { background: linear-gradient(180deg, #ffd25a, #f0a000); color: #5a3500; box-shadow: 0 6px 0 #a56b00, 0 12px 22px rgba(0, 0, 0, 0.3); }
-.draw-btn.ghost { background: rgba(255, 255, 255, 0.16); box-shadow: none; border: 2px solid rgba(255, 255, 255, 0.55); }
+/* Secondary buttons sit over bright snow on some screens, so a pale see-through fill vanishes there.
+   A deep-blue fill with a white rim and a shadow reads on both the night sky and the snow. */
+.draw-btn.ghost {
+  background: rgba(20, 30, 90, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
 
 .draw-card {
   background: rgba(255, 255, 255, 0.14);

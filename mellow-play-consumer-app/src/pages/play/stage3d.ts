@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, CanvasTexture, Color, DirectionalLight, DoubleSide, Euler, HemisphereLight, LinearFilter,
+  AdditiveBlending, CanvasTexture, Color, DirectionalLight, DoubleSide, Euler, Group, HemisphereLight, LinearFilter,
   Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Quaternion,
   Scene as ThreeScene, SRGBColorSpace, Sprite, SpriteMaterial, Texture, TextureLoader, ACESFilmicToneMapping,
   Vector3, WebGLRenderer,
@@ -91,6 +91,10 @@ export class Stage3D {
   // standing models
   private character: { obj: Object3D; spec: StageProp; shadow: Mesh; baseScale: number; baseY: number; hop: number } | null = null;
   private props: { obj: Object3D; spec: StageProp; shadow: Mesh }[] = [];
+  private flyer: {
+    group: Group; pullers: Object3D[]; state: 'wait' | 'fly'; t: number; wait: number; dir: 1 | -1;
+    scale: number; baseY: number; halfSpan: number; z: number; seconds: number;
+  } | null = null;
   private shadowTex: CanvasTexture;
   private glowTex: CanvasTexture;
 
@@ -300,16 +304,37 @@ export class Stage3D {
       this.scene.add(o, s);
       this.props.push({ obj: o, spec, shadow: s });
     }
+    const fl = this.cfg.flyer;
+    if (fl) {
+      // The body with its pullers ahead of it (forward is local +z in the pack's models).
+      const group = new Group();
+      group.rotation.order = 'YXZ';
+      group.add(this.instance(fl.body));
+      const pullers = fl.pullers.map((name, i) => {
+        const o = this.instance(name);
+        o.position.set(i % 2 === 0 ? -0.3 : 0.3, 0, 1.3 + Math.floor(i / 2) * 0.9);
+        group.add(o);
+        return o;
+      });
+      group.visible = false;
+      this.scene.add(group);
+      this.flyer = { group, pullers, state: 'wait', t: 0, wait: 1.5, dir: 1, scale: 1, baseY: 0, halfSpan: 1, z: fl.z, seconds: fl.seconds };
+    }
   }
+
+  /**
+   * The height that scenery is sized against. On a landscape screen that is the screen height; on a
+   * tall narrow one it is capped by the width, because a model sized to a phone's full height would be
+   * wider than the phone. This is what lets Santa, the snowman and the trees all fit side by side in portrait.
+   */
+  private refHeight() { return Math.min(this.h, this.w * 1.25); }
 
   private place(obj: Object3D, shadow: Mesh, spec: StageProp) {
     const aspect = this.w / this.h;
     const show = !spec.minAspect || aspect >= spec.minAspect;
     obj.visible = shadow.visible = show;
     if (!show) return { scale: 1, y: 0 };
-    // A touch smaller in portrait so the character never swallows the UI.
-    const fit = aspect < 1 ? Math.max(0.7, aspect) : 1;
-    const hPx = spec.height * this.h * fit;
+    const hPx = spec.height * this.refHeight();
     const scale = hPx * this.unitsPerPx(spec.z);
     // On narrow screens pull edge-hugging models inward so nothing is clipped.
     const inward = aspect < 1 ? (1 - aspect) * 0.14 : 0;
@@ -329,6 +354,14 @@ export class Stage3D {
       this.character.baseScale = r.scale; this.character.baseY = r.y;
     }
     this.props.forEach((p) => this.place(p.obj, p.shadow, p.spec));
+    const fl = this.cfg.flyer;
+    if (fl && this.flyer) {
+      const f = this.flyer;
+      f.scale = fl.height * this.refHeight() * this.unitsPerPx(fl.z);
+      f.baseY = this.screenToWorld(0, fl.y * this.h, fl.z).y;
+      // Starts and ends fully off-screen, however wide the screen is.
+      f.halfSpan = this.visibleW(fl.z) / 2 + f.scale * 3.6;
+    }
   }
 
   // ---- falling gifts ------------------------------------------------------
@@ -362,8 +395,11 @@ export class Stage3D {
   }
 
   private spawn(f: Faller, y: number | null) {
-    f.z = rnd(-2.6, 1.6);
-    f.size = this.giftBase() * rnd(0.85, 1.25);
+    // Always nearer the camera than Santa (z 1.2) and the snowman (z 0.6), so a falling box passes in
+    // front of them rather than through or behind them. Size is corrected for the nearer depth so
+    // the boxes still look the same size on screen.
+    f.z = rnd(1.9, 3.0);
+    f.size = this.giftBase() * rnd(0.85, 1.25) * ((CAM_Z - f.z) / CAM_Z);
     const halfW = this.visibleW(f.z) / 2 - f.size * 0.7;
     f.baseX = rnd(-Math.max(halfW, 0.2), Math.max(halfW, 0.2));
     // Three speed classes plus gusts, so some boxes drift while others dart past, and each one
@@ -519,6 +555,26 @@ export class Stage3D {
       c.obj.rotation.y = c.spec.rotY + Math.sin(t * 1.1) * 0.09 + (c.hop > 0 ? Math.sin(t * 14) * 0.12 * c.hop : 0);
     }
     this.props.forEach((p, i) => { if (p.obj.visible) p.obj.rotation.y = p.spec.rotY + Math.sin(t * 0.6 + i) * 0.05; });
+
+    // The sleigh crosses the sky, then rests out of sight for a few seconds and comes back the other way.
+    const fl = this.flyer;
+    if (fl) {
+      if (fl.state === 'wait') {
+        fl.wait -= dt;
+        if (fl.wait <= 0) { fl.state = 'fly'; fl.t = 0; fl.dir = fl.dir === 1 ? -1 : 1; fl.group.visible = true; }
+      } else {
+        fl.t += dt;
+        const p = clamp(fl.t / fl.seconds, 0, 1);
+        const x = fl.dir === 1 ? -fl.halfSpan + 2 * fl.halfSpan * p : fl.halfSpan - 2 * fl.halfSpan * p;
+        fl.group.position.set(x, fl.baseY + Math.sin(fl.t * 1.6) * 0.22 * fl.scale, fl.z);
+        fl.group.scale.setScalar(fl.scale);
+        // Faces the way it is going, turned a little toward the viewer so more than a side-on silhouette shows.
+        fl.group.rotation.y = fl.dir * (Math.PI / 2 - 0.3);
+        fl.group.rotation.x = Math.cos(fl.t * 1.6) * 0.05;
+        fl.pullers.forEach((o, i) => { o.position.y = Math.abs(Math.sin(fl.t * 8 + i * 1.4)) * 0.08; });
+        if (p >= 1) { fl.state = 'wait'; fl.wait = rnd(2.5, 6); fl.group.visible = false; }
+      }
+    }
 
     this.updateHero(dt, t);
   }
