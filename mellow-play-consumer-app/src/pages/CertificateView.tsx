@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { QRCodeSVG } from 'qrcode.react';
+import { QRCodeCanvas } from 'qrcode.react';
 import apiClient from '../utils/apiClient';
 import {
   CertField, CertTemplate, parseFields, ptToPx, fieldText, formatCertDate,
@@ -197,7 +197,21 @@ const CertificateView: React.FC = () => {
       const px = Math.max(40, (f.w / 100) * renderWidth);
       return (
         <div key={f.id} style={{ ...common, display: 'flex', justifyContent: f.align === 'left' ? 'flex-start' : f.align === 'right' ? 'flex-end' : 'center' }}>
-          <QRCodeSVG value={verifyUrl} size={px} level="M" bgColor="transparent" fgColor={f.color || '#172038'} />
+          {/* A raster canvas, NOT QRCodeSVG. The download serializes the page
+              into an SVG foreignObject (html-to-image), and WebKit has a
+              long-standing bug drawing nested <svg> inside one — the QR came
+              out moved and rescaled in the saved file while every normal box
+              rendered true. A canvas is cloned into the capture at its exact
+              CSS box. The bitmap is drawn at 3x and shrunk with CSS so the 3x
+              capture gets a full-resolution QR instead of an upscaled one. */}
+          <QRCodeCanvas
+            value={verifyUrl}
+            size={Math.round(px * 3)}
+            level="M"
+            bgColor="transparent"
+            fgColor={f.color || '#172038'}
+            style={{ width: px, height: px }}
+          />
         </div>
       );
     }
