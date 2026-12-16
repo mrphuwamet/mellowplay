@@ -72,6 +72,10 @@ export class DrawController {
       const isTestReq = c.req.query('test') === '1';
       const tt = c.req.query('tt');
       const hasValidTestToken = tt ? await verifyTestToken(ev, tt, new ConfigService(c.env).jwtSecret) : false;
+      // Test mode is only for the link the CRM issues (it carries a signed token). Asking for it
+      // without one is refused outright, not quietly treated as a normal visit: a half-copied test
+      // link must never turn into a real draw that spends stock.
+      if (isTestReq && !hasValidTestToken) return bad(c, 'ลิงก์ทดสอบไม่ถูกต้อง', 403);
       if (ev.status === 'draft' && !hasValidTestToken) return bad(c, 'ลิงก์นี้ไม่ถูกต้อง', 404);
       const open = isDrawEventPlayable(ev) || (hasValidTestToken && ev.status === 'draft' && isNotExpired(ev));
       return c.json({
@@ -89,6 +93,9 @@ export class DrawController {
       const body = await c.req.json().catch(() => ({ pin: '' }));
       const isTestReq = body.isTest === true;
       const hasValidTestToken = body.testToken ? await verifyTestToken(ev, String(body.testToken), config.jwtSecret) : false;
+      // Without the CRM-issued token nobody gets a test session. Otherwise any player could ask for one,
+      // draw unlimited simulated prizes, learn the whole prize pool and odds, and screenshot a fake win.
+      if (isTestReq && !hasValidTestToken) return bad(c, 'ลิงก์ทดสอบไม่ถูกต้อง', 403);
       const playable = isDrawEventPlayable(ev) || (hasValidTestToken && ev?.status === 'draft' && isNotExpired(ev));
       if (!ev || !playable) return bad(c, 'ลิงก์นี้ถูกปิดหรือหมดอายุแล้ว', 403);
 
