@@ -182,6 +182,87 @@ export class SurveyController {
     } catch (e: any) { return c.json({ success: false, message: e.message }, 500); }
   }
 
+  /**
+   * Key in answers collected on PAPER forms at the venue.
+   *
+   * Each row goes through the same createSubmission path an online answer
+   * takes — scoring, score-range matching, person-matched attempt numbering
+   * (so a paper Pre + paper Post counts as "ทำครบ" for the same person) —
+   * with two permanent marks of provenance: source = 'paper' and the CRM
+   * user who keyed it in. Imported rows are real answers transcribed by
+   * staff, and the marks are what keep them auditable as exactly that.
+   *
+   * Validation happens here, not only in the CRM, because the CRM's import
+   * preview is a convenience: a row with no name, or an answer that matches
+   * none of a choice field's options, is rejected with its row number so
+   * staff can fix the sheet rather than silently storing garbage.
+   */
+  async importSubmissions(c: C) {
+    try {
+      const formId = parseInt(c.req.param('id'));
+      const repo = this.repo(c);
+      const form = await repo.getFormWithFields(formId);
+      if (!form) return c.json({ success: false, message: 'ไม่พบฟอร์มนี้' }, 404);
+
+      const body = await c.req.json();
+      const rows: any[] = Array.isArray(body.submissions) ? body.submissions : [];
+      if (rows.length === 0) return c.json({ success: false, message: 'ไม่มีแถวข้อมูล' }, 400);
+      if (rows.length > 100) return c.json({ success: false, message: 'นำเข้าได้ครั้งละไม่เกิน 100 แถว (แบ่งส่งหลายรอบ)' }, 400);
+
+      // Answerable fields only; label → options for choice validation.
+      const fields = (form.fields as any[]).filter(f => !['heading', 'paragraph', 'image'].includes(f.type));
+      const optionsOf = (f: any): string[] => {
+        try { return (JSON.parse(f.options_json || '[]') as any[]).map(o => String(o.label)); } catch { return []; }
+      };
+
+      const importedBy = (c.get('crmUser') as any)?.userId ?? null;
+      const errors: { row: number; message: string }[] = [];
+      let inserted = 0;
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const rowNo = Number.isInteger(row?.rowNo) ? row.rowNo : i + 1;
+        const name = String(row?.respondentName || '').trim();
+        if (!name) { errors.push({ row: rowNo, message: 'ไม่มีชื่อผู้ตอบ' }); continue; }
+
+        const answers: Record<string, any> = {};
+        let rowError: string | null = null;
+        for (const f of fields) {
+          const raw = row?.answers?.[f.field_key];
+          if (raw === undefined || raw === null || String(raw).trim() === '') continue;
+          if (f.type === 'checkbox') {
+            const opts = optionsOf(f);
+            const picked = String(raw).split(/[,;|]/).map(s => s.trim()).filter(Boolean);
+            const bad = picked.find(p => !opts.includes(p));
+            if (bad) { rowError = `"${f.label}": ไม่มีตัวเลือก "${bad}"`; break; }
+            answers[f.field_key] = picked;
+          } else if (f.type === 'radio' || f.type === 'select') {
+            const value = String(raw).trim();
+            if (!optionsOf(f).includes(value)) { rowError = `"${f.label}": ไม่มีตัวเลือก "${value}"`; break; }
+            answers[f.field_key] = value;
+          } else {
+            answers[f.field_key] = String(raw).trim();
+          }
+        }
+        if (rowError) { errors.push({ row: rowNo, message: rowError }); continue; }
+        if (Object.keys(answers).length === 0) { errors.push({ row: rowNo, message: 'ไม่มีคำตอบในแถวนี้' }); continue; }
+
+        await repo.createSubmission({
+          formId,
+          respondentName: name,
+          respondentPhone: String(row?.respondentPhone || '').trim() || null,
+          attemptLabel: String(row?.attemptLabel || '').trim().slice(0, 40) || null,
+          answers,
+          source: 'paper',
+          importedByCrmUserId: importedBy,
+        });
+        inserted++;
+      }
+
+      return c.json({ success: true, inserted, errors });
+    } catch (e: any) { return c.json({ success: false, message: e.message }, 500); }
+  }
+
   // ── Public (Consumer App — member or guest) ─────────────────────────────
 
   // Never send answer-key point values to whoever is about to answer the

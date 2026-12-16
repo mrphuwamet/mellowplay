@@ -169,9 +169,21 @@ export class SurveyRepository {
   }
 
   async listForms(): Promise<any[]> {
+    // The counts the list shows must be the counts staff report against:
+    // trial runs (is_test) are excluded everywhere, and the three numbers
+    // answer three different questions —
+    //   response_count   how many times the form was answered,
+    //   respondent_count how many PEOPLE answered (attempt_no = 1 happens
+    //                    exactly once per person; person-matching is done at
+    //                    insert time, see nextAttemptNo/attemptNumbers),
+    //   completed_both   how many people answered at least twice — for a
+    //                    Pre/Post test that is "did both rounds" (attempt_no
+    //                    = 2 also happens exactly once per such person).
     const { results } = await this.db.prepare(`
       SELECT f.id, f.name, f.description, f.form_kind, f.has_answer_key, f.is_active, f.slug, f.created_at,
-        (SELECT COUNT(*) FROM Survey_Submissions s WHERE s.form_id = f.id) AS response_count
+        (SELECT COUNT(*) FROM Survey_Submissions s WHERE s.form_id = f.id AND s.is_test = 0) AS response_count,
+        (SELECT COUNT(*) FROM Survey_Submissions s WHERE s.form_id = f.id AND s.is_test = 0 AND s.attempt_no = 1) AS respondent_count,
+        (SELECT COUNT(*) FROM Survey_Submissions s WHERE s.form_id = f.id AND s.is_test = 0 AND s.attempt_no = 2) AS completed_both
       FROM Survey_Forms f
       ORDER BY f.created_at DESC
     `).all();
@@ -404,6 +416,10 @@ export class SurveyRepository {
     // Set only for a form that charges. The amount is recomputed here from
     // the answers rather than accepted from the caller — see quoteSurvey.
     amount?: number | null; paymentStatus?: string | null; paymentToken?: string | null;
+    // 'paper' when staff keyed in an answer collected on a paper form at the
+    // venue (CRM import); NULL for every answer the respondent gave online.
+    // Provenance is permanent — see migration 0126.
+    source?: string | null; importedByCrmUserId?: number | null;
   }): Promise<{ id: number; totalScore: number | null; maxScore: number | null; attemptNo: number; result: { resultText: string; imageUrl?: string } | null }> {
     const form = await this.db.prepare('SELECT has_answer_key, score_ranges_json FROM Survey_Forms WHERE id = ?').bind(data.formId).first() as any;
     let totalScore: number | null = null;
@@ -424,14 +440,15 @@ export class SurveyRepository {
     });
 
     const inserted = await this.db.prepare(`
-      INSERT INTO Survey_Submissions (form_id, user_id, respondent_name, respondent_phone, answers_json, total_score, max_score, attempt_no, attempt_label, session_id, session_run_id, is_test, course_id, slot_date, slot_start_time, booking_id, amount, payment_status, payment_token)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO Survey_Submissions (form_id, user_id, respondent_name, respondent_phone, answers_json, total_score, max_score, attempt_no, attempt_label, session_id, session_run_id, is_test, course_id, slot_date, slot_start_time, booking_id, amount, payment_status, payment_token, source, imported_by_crm_user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       data.formId, data.userId ?? null, data.respondentName ?? null, data.respondentPhone ?? null,
       JSON.stringify(data.answers), totalScore, maxScore, attemptNo, data.attemptLabel ?? null,
       data.sessionId ?? null, data.sessionRunId ?? null, data.isTest ? 1 : 0,
       data.courseId ?? null, data.slotDate ?? null, data.slotStartTime ?? null, data.bookingId ?? null,
       data.amount ?? null, data.paymentStatus ?? null, data.paymentToken ?? null,
+      data.source ?? null, data.importedByCrmUserId ?? null,
     ).run();
 
     return { id: inserted.meta.last_row_id, totalScore, maxScore, attemptNo, result };

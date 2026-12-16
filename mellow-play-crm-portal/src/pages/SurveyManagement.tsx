@@ -44,7 +44,10 @@ import {
   HelpOutline as UnknownFieldIcon,
   CloudUpload as UploadIcon,
   Close as CloseIcon,
+  SimCardDownload as PaperTemplateIcon,
+  UploadFile as PaperImportIcon,
 } from '@mui/icons-material';
+import * as XLSX from 'xlsx';
 
 import SessionManagement from './SessionManagement';
 import RichTextEditor from '../components/RichTextEditor';
@@ -363,6 +366,124 @@ const SurveyManagement = () => {
   const [scoreRanges, setScoreRanges] = useState<ScoreRange[]>([]);
 
   const [itemToDelete, setItemToDelete] = useState<{ id: number; name: string } | null>(null);
+
+  // ── Paper import (answers collected on paper, keyed in from a sheet) ──────
+  // The template carries one column per question, so transcription is
+  // copy-down-the-page; the import runs each row through the same scoring/
+  // attempt-matching path online answers take, permanently marked
+  // source='paper' with the CRM user who keyed it.
+  const NAME_COL = 'ชื่อ-นามสกุล*';
+  const PHONE_COL = 'เบอร์โทร';
+  const ATTEMPT_COL = 'รอบ (Pre-Test/Post-Test)';
+  const SIMPLE_TYPES = ['text', 'textarea', 'email', 'phone', 'number', 'date', 'select', 'radio', 'checkbox'];
+  const [importForm, setImportForm] = useState<any | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importResult, setImportResult] = useState<{ formName: string; inserted: number; errors: { row: number; message: string }[] } | null>(null);
+  const importFileRef = React.useRef<HTMLInputElement | null>(null);
+
+  const paperFields = (fields: any[]) =>
+    fields.filter(f => SIMPLE_TYPES.includes(f.type));
+
+  const fieldOptions = (f: any): string[] => {
+    try { return (JSON.parse(f.options_json || '[]') as any[]).map(o => String(o.label)); } catch { return []; }
+  };
+
+  const downloadPaperTemplate = async (form: any) => {
+    try {
+      const res = await axios.get(`${API_BASE}/survey-forms/${form.id}`);
+      if (!res.data.success) throw new Error(res.data.message);
+      const fields = paperFields(res.data.form.fields || []);
+      if (fields.length === 0) { setImportResult({ formName: form.name, inserted: 0, errors: [{ row: 0, message: 'ฟอร์มนี้ไม่มีคำถามที่นำเข้าจากกระดาษได้' }] }); return; }
+
+      const headers = [NAME_COL, PHONE_COL, ATTEMPT_COL, ...fields.map(f => String(f.label))];
+      const example = ['ตัวอย่าง (ลบแถวนี้)', '0812345678', 'Pre-Test',
+        ...fields.map(f => (f.type === 'checkbox' ? fieldOptions(f).slice(0, 2).join(', ') : (fieldOptions(f)[0] ?? 'คำตอบ')))];
+      const answerSheet = XLSX.utils.aoa_to_sheet([headers, example]);
+      answerSheet['!cols'] = headers.map(h => ({ wch: Math.max(14, Math.min(40, h.length + 4)) }));
+
+      // A second sheet lists every choice field's exact options — the import
+      // rejects answers that match none, so staff can transcribe against it.
+      const optionRows: string[][] = [['คำถาม', 'ตัวเลือกที่ใช้ได้ (พิมพ์ให้ตรงตัวอักษร)']];
+      for (const f of fields) {
+        const opts = fieldOptions(f);
+        if (opts.length > 0) optionRows.push([String(f.label), opts.join(' / ')]);
+      }
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, answerSheet, 'คำตอบ');
+      if (optionRows.length > 1) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(optionRows), 'ตัวเลือก');
+      XLSX.writeFile(wb, `paper-template-${form.id}.xlsx`);
+    } catch (e: any) {
+      setImportResult({ formName: form.name, inserted: 0, errors: [{ row: 0, message: e?.response?.data?.message || e.message || 'ดาวน์โหลดเทมเพลตไม่สำเร็จ' }] });
+    }
+  };
+
+  const startPaperImport = (form: any) => {
+    setImportForm(form);
+    importFileRef.current?.click();
+  };
+
+  const handlePaperFile = async (file: File | null) => {
+    const form = importForm;
+    if (!file || !form) return;
+    setImportBusy(true);
+    try {
+      const formRes = await axios.get(`${API_BASE}/survey-forms/${form.id}`);
+      if (!formRes.data.success) throw new Error(formRes.data.message);
+      const fields = paperFields(formRes.data.form.fields || []);
+      const byLabel = new Map(fields.map(f => [String(f.label).trim(), f]));
+
+      const wb = XLSX.read(await file.arrayBuffer());
+      const sheet = wb.Sheets['คำตอบ'] || wb.Sheets[wb.SheetNames[0]];
+      const grid: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      if (grid.length < 2) throw new Error('ไฟล์ไม่มีแถวข้อมูล');
+
+      const headers = grid[0].map((h: any) => String(h).trim());
+      const nameIdx = headers.findIndex(h => h.startsWith('ชื่อ'));
+      if (nameIdx === -1) throw new Error(`ไม่พบคอลัมน์ "${NAME_COL}" — ใช้ไฟล์จากปุ่มดาวน์โหลดเทมเพลตของฟอร์มนี้`);
+      const phoneIdx = headers.findIndex(h => h.startsWith('เบอร์'));
+      const attemptIdx = headers.findIndex(h => h.startsWith('รอบ'));
+      const fieldCols = headers
+        .map((h, idx) => ({ idx, field: byLabel.get(h) }))
+        .filter(x => !!x.field) as { idx: number; field: any }[];
+      if (fieldCols.length === 0) throw new Error('หัวคอลัมน์ไม่ตรงกับคำถามของฟอร์มนี้ — ตรวจว่าเลือกฟอร์มถูกใบ');
+
+      const submissions: any[] = [];
+      for (let r = 1; r < grid.length; r++) {
+        const row = grid[r];
+        const name = String(row[nameIdx] ?? '').trim();
+        if (!name || name.includes('ตัวอย่าง')) continue; // blank/example rows skipped silently
+        const answers: Record<string, string> = {};
+        for (const { idx, field } of fieldCols) {
+          const v = String(row[idx] ?? '').trim();
+          if (v) answers[field.field_key] = v;
+        }
+        submissions.push({
+          rowNo: r + 1, // 1-based sheet row, header is row 1
+          respondentName: name,
+          respondentPhone: phoneIdx >= 0 ? String(row[phoneIdx] ?? '').trim() : '',
+          attemptLabel: attemptIdx >= 0 ? String(row[attemptIdx] ?? '').trim() : '',
+          answers,
+        });
+      }
+      if (submissions.length === 0) throw new Error('ไม่พบแถวข้อมูล (แถวตัวอย่างถูกข้ามให้อยู่แล้ว)');
+
+      let inserted = 0;
+      const errors: { row: number; message: string }[] = [];
+      for (let i = 0; i < submissions.length; i += 100) {
+        const res = await axios.post(`${API_BASE}/survey-forms/${form.id}/import`, { submissions: submissions.slice(i, i + 100) });
+        if (!res.data.success) throw new Error(res.data.message);
+        inserted += res.data.inserted ?? 0;
+        errors.push(...(res.data.errors ?? []));
+      }
+      setImportResult({ formName: form.name, inserted, errors });
+      fetchForms();
+    } catch (e: any) {
+      setImportResult({ formName: form.name, inserted: 0, errors: [{ row: 0, message: e?.response?.data?.message || e.message || 'นำเข้าไม่สำเร็จ' }] });
+    } finally {
+      setImportBusy(false);
+      setImportForm(null);
+    }
+  };
 
   const fetchForms = () => {
     setLoading(true);
@@ -1463,7 +1584,7 @@ const SurveyManagement = () => {
               <TableCell sx={{ fontWeight: 700 }}>ประเภท</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>เฉลย</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>สถานะ</TableCell>
-              <TableCell sx={{ fontWeight: 700 }} align="right">จำนวนคำตอบ</TableCell>
+              <TableCell sx={{ fontWeight: 700 }} align="right">ผู้ตอบ</TableCell>
               <TableCell sx={{ fontWeight: 700 }} align="right">จัดการ</TableCell>
             </TableRow>
           </TableHead>
@@ -1485,11 +1606,31 @@ const SurveyManagement = () => {
                 <TableCell>
                   <Chip label={form.is_active ? 'ใช้งานอยู่' : 'ปิดใช้งาน'} color={form.is_active ? 'success' : 'default'} size="small" />
                 </TableCell>
-                <TableCell align="right">{form.response_count}</TableCell>
+                {/* Counts a KPI can actually be read off: people, not rows.
+                    A Pre/Post test counts one person twice in raw rows, and
+                    trial runs used to be mixed in too — both made the old
+                    single number read higher than the truth. The server now
+                    excludes trials and sends people (attempt_no=1 rows) and
+                    done-both (attempt_no=2 rows) separately. */}
+                <TableCell align="right">
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                    {(form as any).respondent_count ?? form.response_count} คน
+                  </Typography>
+                  {!!form.has_answer_key && (
+                    <Typography variant="caption" sx={{ color: ((form as any).completed_both ?? 0) > 0 ? 'success.main' : 'text.secondary', fontWeight: 700, display: 'block' }}>
+                      ครบ Pre+Post {(form as any).completed_both ?? 0} คน
+                    </Typography>
+                  )}
+                  <Typography variant="caption" sx={{ color: 'text.disabled', fontWeight: 600, display: 'block' }}>
+                    {form.response_count} ครั้ง
+                  </Typography>
+                </TableCell>
                 <TableCell align="right">
                   <IconButton size="small" onClick={() => copyLink(form)} title="คัดลอกลิงก์"><LinkIcon fontSize="small" /></IconButton>
                   <IconButton size="small" color="warning" onClick={() => openTestRun(form)} title="ทดลองทำแบบทดสอบ (ผลเก็บแยก ไม่นับรวม)"><TestRunIcon fontSize="small" /></IconButton>
                   <IconButton size="small" onClick={() => navigate(`/crm/surveys/${form.id}/responses`)} title="ดูคำตอบ"><ResponsesIcon fontSize="small" /></IconButton>
+                  <IconButton size="small" onClick={() => downloadPaperTemplate(form)} title="ดาวน์โหลดเทมเพลตกรอกคำตอบจากกระดาษ (Excel)"><PaperTemplateIcon fontSize="small" /></IconButton>
+                  <IconButton size="small" disabled={importBusy} onClick={() => startPaperImport(form)} title="นำเข้าคำตอบที่เก็บจากกระดาษ (ไฟล์เทมเพลตที่กรอกแล้ว)"><PaperImportIcon fontSize="small" /></IconButton>
                   {/* Only on the forms that charge: an icon that opens an
                       empty payments table on an ordinary survey is a question
                       staff would have to answer for themselves every time. */}
@@ -1518,6 +1659,43 @@ const SurveyManagement = () => {
       </Dialog>
 
       <Snackbar open={linkCopied} autoHideDuration={2000} onClose={() => setLinkCopied(false)} message="คัดลอกลิงก์แล้ว" />
+
+      {/* Paper import: hidden input shared by every row (importForm says whose),
+          and the result dialog listing row-by-row rejections so staff can fix
+          the sheet instead of guessing which line was wrong. */}
+      <input ref={importFileRef} type="file" hidden accept=".xlsx,.xls,.csv"
+        onChange={e => { const f = e.target.files?.[0] || null; e.target.value = ''; void handlePaperFile(f); }} />
+      <Dialog open={!!importResult} onClose={() => setImportResult(null)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800 }}>ผลการนำเข้าคำตอบจากกระดาษ</DialogTitle>
+        <DialogContent>
+          {importResult && (
+            <>
+              <Typography variant="body2" sx={{ fontWeight: 700, mb: 1 }}>
+                {importResult.formName} — นำเข้าสำเร็จ {importResult.inserted} แถว
+                {importResult.errors.length > 0 ? ` · ไม่ผ่าน ${importResult.errors.length} แถว` : ''}
+              </Typography>
+              {importResult.inserted > 0 && (
+                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, display: 'block', mb: 1 }}>
+                  ทุกแถวถูกบันทึกที่มาเป็น "กรอกจากกระดาษ" พร้อมชื่อผู้นำเข้า คะแนนและการจับคู่ Pre/Post คำนวณให้อัตโนมัติ
+                </Typography>
+              )}
+              {importResult.errors.length > 0 && (
+                <Box sx={{ maxHeight: 240, overflowY: 'auto', bgcolor: 'grey.50', borderRadius: 2, p: 1.5 }}>
+                  {importResult.errors.map((er, i) => (
+                    <Typography key={i} variant="caption" sx={{ display: 'block', color: 'error.main', fontWeight: 600 }}>
+                      {er.row > 0 ? `แถว ${er.row}: ` : ''}{er.message}
+                    </Typography>
+                  ))}
+                </Box>
+              )}
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setImportResult(null)} sx={{ fontWeight: 700 }}>ปิด</Button>
+        </DialogActions>
+      </Dialog>
+      <Snackbar open={importBusy} message="กำลังนำเข้าคำตอบ..." />
     </Box>
   );
 };

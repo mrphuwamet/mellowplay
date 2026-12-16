@@ -1072,6 +1072,7 @@ app.put('/api/v1/admin/survey-forms/:id',       (c) => surveyController.updateFo
 app.delete('/api/v1/admin/survey-forms/:id',    (c) => surveyController.deleteForm(c));
 app.get('/api/v1/admin/survey-forms/:id/submissions', (c) => surveyController.listSubmissions(c));
 app.delete('/api/v1/admin/survey-forms/:id/test-submissions', (c) => surveyController.clearTestSubmissions(c));
+app.post('/api/v1/admin/survey-forms/:id/import', (c) => surveyController.importSubmissions(c));
 app.get('/api/v1/admin/round-links',               (c) => sessionController.listRoundLinks(c));
 app.post('/api/v1/admin/round-links',              (c) => sessionController.createRoundLink(c));
 app.delete('/api/v1/admin/round-links/:id',        (c) => sessionController.revokeRoundLink(c));
