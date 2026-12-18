@@ -5,6 +5,8 @@ import { AudioEngine } from './audioEngine';
 import Stage from './Stage';
 import StudioPanel from './StudioPanel';
 import FullscreenBar from './FullscreenBar';
+import SyncBar from './SyncBar';
+import { useServerSync } from './useServerSync';
 import { Hooray, TitleCard } from './Overlays';
 import { DEFAULT_BEATMAP } from './config';
 import { FX_THEME_NAMES } from './effects';
@@ -23,8 +25,8 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart
 
 /**
  * The studio: the stage (slide-style board, title slide, "hooray" ending) beside the tools to choose, add, delete and
- * reorder challenges, paint their colours, and tune the beat map. Everything the team edits is saved in this browser
- * until the CRM (step 4) takes over.
+ * reorder challenges, paint their colours, and tune the beat map. Edits are kept in this browser at once, and (after signing
+ * in with the CRM account) saved to the server automatically.
  */
 const KidsanukDemo: React.FC = () => {
   const [studio, setStudioState] = useState<StudioState>(() => loadStudio());
@@ -89,6 +91,13 @@ const KidsanukDemo: React.FC = () => {
     setMap((m) => { const next = { ...m, ...patch }; clock.setMap(next); return next; });
     engineRef.current?.refreshMetronome();
   }, [clock]);
+
+  // ---- saving on the server (sign in with the CRM account; edits are saved automatically) ----
+  const mapUpdater = useCallback((fn: (m: BeatMap) => BeatMap) => {
+    setMap((m) => { const next = fn(m); clock.setMap(next); return next; });
+    engineRef.current?.refreshMetronome();
+  }, [clock]);
+  const sync = useServerSync({ studio, setStudio, map, setMap: mapUpdater });
 
   // ---- full screen --------------------------------------------------------------
   // The stage box (the picture plus the floating control bar) is what goes full screen, so the controls come with it.
@@ -254,6 +263,11 @@ const KidsanukDemo: React.FC = () => {
 
       <aside className={'w-full shrink-0 overflow-y-auto bg-[#241b45] p-4 text-sm md:w-[400px]' + (pseudoFs ? ' hidden' : '')} aria-label="เครื่องมือ">
         <h1 className="mb-3 text-lg font-extrabold">สตูดิโอ · คิดสนุก 1 2 3 4</h1>
+
+        <SyncBar user={sync.user} status={sync.status} message={sync.message} notice={sync.notice} onClearNotice={sync.clearNotice}
+          autosave={sync.autosave} onAutosave={sync.setAutosave} savedAt={sync.savedAt} conflicts={sync.conflicts} onResolve={sync.resolve}
+          onSave={sync.saveNow} onSignIn={sync.signIn} onSignOut={sync.signOut} loadHistory={sync.history} onRestore={sync.restore}
+          activeSetId={set.id} activeSetName={set.title || set.episode} localOnly={sync.localOnly} />
 
         <div className="mb-2 flex flex-wrap gap-2">
           <button className={btn} onClick={toggle} disabled={status === 'loading' || status === 'error'}>{status === 'playing' ? '⏸ หยุด' : '▶ เล่น'}</button>

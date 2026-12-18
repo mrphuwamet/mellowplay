@@ -26,6 +26,7 @@ import { CheckinAccessController } from './controllers/checkinAccessController';
 import { CheckinAccessLinkRepository, isCheckinLinkUsable } from './repositories/checkinAccessLinkRepository';
 import { InviteAccessController } from './controllers/inviteAccessController';
 import { DrawController } from './controllers/drawController';
+import { KidsanukController } from './controllers/kidsanukController';
 import { RedemptionController } from './controllers/redemptionController';
 import { QueueController } from './controllers/queueController';
 import { OrderController } from './controllers/orderController';
@@ -73,6 +74,7 @@ const checkinController = new CheckinController();
 const checkinAccessController = new CheckinAccessController();
 const inviteAccessController = new InviteAccessController();
 const drawController = new DrawController();
+const kidsanukController = new KidsanukController();
 const redemptionController     = new RedemptionController();
 const webhookController        = new WebhookController();
 const pricingController        = new PricingController();
@@ -1136,6 +1138,16 @@ app.get ('/api/v1/draw/access/:code/info',       (c) => drawController.accessInf
 app.post('/api/v1/draw/access/:code/verify-pin', (c) => drawController.verifyPin(c));
 app.get ('/api/v1/draw/session/config',          (c) => drawController.sessionConfig(c));
 app.post('/api/v1/draw/session/play',            (c) => drawController.play(c));
+
+// Kidsanuk rhythm-game studio storage (CRM staff only: under /admin so requireCrmAuth applies).
+app.get   ('/api/v1/admin/kidsanuk/sets',                       (c) => kidsanukController.listSets(c));
+app.get   ('/api/v1/admin/kidsanuk/sets/:id',                   (c) => kidsanukController.getSet(c));
+app.put   ('/api/v1/admin/kidsanuk/sets/:id',                   (c) => kidsanukController.saveSet(c));
+app.delete('/api/v1/admin/kidsanuk/sets/:id',                   (c) => kidsanukController.deleteSet(c));
+app.get   ('/api/v1/admin/kidsanuk/sets/:id/history',           (c) => kidsanukController.listHistory(c));
+app.get   ('/api/v1/admin/kidsanuk/sets/:id/history/:hid',      (c) => kidsanukController.getHistory(c));
+app.get   ('/api/v1/admin/kidsanuk/beatmap',                    (c) => kidsanukController.getBeatMap(c));
+app.put   ('/api/v1/admin/kidsanuk/beatmap',                    (c) => kidsanukController.saveBeatMap(c));
 
 app.get   ('/api/v1/admin/prize-draw/events',                (c) => drawController.listEvents(c));
 app.post  ('/api/v1/admin/prize-draw/events',                (c) => drawController.createEvent(c));

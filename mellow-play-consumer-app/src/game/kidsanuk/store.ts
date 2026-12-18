@@ -17,7 +17,7 @@ function seeded(seed: number) { let a = seed; return () => { a |= 0; a = (a + 0x
 function sampleSet(episode: string, title: string, seed: number): ChallengeSet {
   const rand = seeded(seed);
   return {
-    id: uid('set'), episode, title, startBeat: 0, gapBeats: 4, gapShowsNext: true, celebrationImage: '',
+    id: uid('set'), episode, title, startBeat: 0, gapBeats: 8, gapShowsNext: true, celebrationImage: '',
     challenges: Array.from({ length: 10 }, (_, i) => { const c = blankChallenge(`โจทย์ ${i + 1}`); c.cells = randomPairs(2, 4, rand); return c; }),
   };
 }

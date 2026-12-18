@@ -96,7 +96,7 @@ export function randomPairs(rows: number, cols: number, rand: () => number = Mat
   return out;
 }
 
-export const DEFAULT_GAP_BEATS = 4;
+export const DEFAULT_GAP_BEATS = 8;
 export const MAX_GAP_BEATS = 16;
 /** Rest beats between challenges for this set. */
 export const gapOf = (s: ChallengeSet) => Math.max(0, Math.min(MAX_GAP_BEATS, Math.floor(s.gapBeats ?? DEFAULT_GAP_BEATS)));

@@ -5,9 +5,13 @@ import { blankChallenge, resizeChallenge, randomPairs, timeline, locate, challen
 import type { ChallengeSet } from './model.ts';
 
 const rng = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-const mk = (n: number, startBeat = 0, gapBeats?: number): ChallengeSet => ({ id: 's', episode: 'EP.5', title: 't', startBeat, gapBeats, challenges: Array.from({ length: n }, (_, i) => blankChallenge(`c${i}`)) });
+const mk = (n: number, startBeat = 0, gapBeats: number | undefined = 4): ChallengeSet => ({ id: 's', episode: 'EP.5', title: 't', startBeat, gapBeats, challenges: Array.from({ length: n }, (_, i) => blankChallenge(`c${i}`)) });
 
-test('default rest is one row (4 beats): a 2x4 challenge takes 8 beats then rests 4', () => {
+test('the default rest is 8 beats (two rows)', () => {
+  assert.equal(timeline({ ...mk(2), gapBeats: undefined }).gap, 8);
+});
+
+test('with a 4-beat rest (one row): a 2x4 challenge takes 8 beats then rests 4', () => {
   const tl = timeline(mk(10));
   assert.equal(tl.gap, 4);
   assert.deepEqual(tl.starts, [0, 12, 24, 36, 48, 60, 72, 84, 96, 108]);

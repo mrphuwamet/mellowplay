@@ -239,7 +239,7 @@ const StudioPanel: React.FC<Props> = ({ studio, setStudio, selected, onSelect, p
           {[0, 4, 8].map((g) => <button key={g} className={btn + ' !px-2 !py-0.5'} onClick={() => upSet((s) => ({ ...s, gapBeats: g }))}>{g === 0 ? 'ไม่เว้น' : `${g / 4} แถว`}</button>)}
         </div>
         <label className="flex items-center gap-2 opacity-90"><input type="checkbox" checked={set.gapShowsNext !== false} onChange={(e) => upSet((s) => ({ ...s, gapShowsNext: e.target.checked }))} /> ช่วงเว้น: โชว์โจทย์ถัดไปไว้ก่อน (เลข 1-2-3-4 นับนำ)</label>
-        <p className="mt-1 opacity-60">ค่ามาตรฐาน {DEFAULT_GAP_BEATS} บีต (1 แถว) ช่วงเว้นไม่มีช่องไหนสว่าง</p>
+        <p className="mt-1 opacity-60">ค่ามาตรฐาน {DEFAULT_GAP_BEATS} บีต (2 แถว) ช่วงเว้นไม่มีช่องไหนสว่าง</p>
       </div>
       <p className={'mb-2 text-xs ' + (fits ? 'opacity-70' : 'font-semibold text-amber-300')}>
         {tl.total} บีต · เพลงรองรับ {songBeats} บีต {fits ? '✓ พอดี' : `— เกินเพลง ${set.startBeat + tl.total - songBeats} บีต โจทย์ท้ายชุดจะเล่นไม่ทัน`}
