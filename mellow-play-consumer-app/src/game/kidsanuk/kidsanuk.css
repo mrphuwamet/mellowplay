@@ -1,67 +1,137 @@
-/* คิดสนุก 1 2 3 4: the stage. Sizes come from --u (1% of the frame's height), set by the component, so it scales to a TV, a tablet or a phone. */
+/* คิดสนุก 1 2 3 4. The look follows the show's slides: cream background with soft colour blobs, a white card of bright tiles.
+   Sizes come from --u (1% of the frame's height), set by the component, so it scales from a phone to a TV. */
 
-.kk-letterbox {
-  width: 100%; height: 100%;
-  display: flex; align-items: center; justify-content: center;
-  background: #0b1020;
-}
-/* 16:9 for the TV, centred with bars on other shapes. On a tall narrow screen it fills the screen instead (portrait layout). */
+.kk-letterbox { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #1b1530; }
+
 .kk-frame {
-  position: relative;
-  width: min(100%, calc(100dvh * 16 / 9));
-  aspect-ratio: 16 / 9;
-  max-height: 100%;
-  overflow: hidden;
-  background: radial-gradient(120% 120% at 50% 0%, #2b2f6b 0%, #15183a 55%, #0b1020 100%);
-  font-family: 'Prompt', 'Noto Sans Thai Looped', 'Sarabun', system-ui, sans-serif;
-  color: #fff;
-  --u: 6px;
+  position: relative; overflow: hidden;
+  width: min(100%, calc(100dvh * 16 / 9)); aspect-ratio: 16 / 9; max-height: 100%;
+  background: #fff7e6;
+  font-family: 'Kanit', 'Prompt', 'Noto Sans Thai Looped', 'Sarabun', system-ui, sans-serif;
+  color: #2a2140; --u: 6px;
   user-select: none; -webkit-user-select: none;
 }
-@media (max-aspect-ratio: 1/1) {
-  .kk-frame { width: 100%; height: 100%; aspect-ratio: auto; max-height: none; }
+@media (max-aspect-ratio: 1/1) { .kk-frame { width: 100%; height: 100%; aspect-ratio: auto; max-height: none; } }
+
+/* the pastel blobs of the title slides */
+.kk-blobs {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(circle at 6% 94%, #ffd9b8 0 11%, transparent 11.5%),
+    radial-gradient(circle at 96% 8%, #d4f0c4 0 13%, transparent 13.5%),
+    radial-gradient(circle at 92% 90%, #ffe38a 0 9%, transparent 9.5%),
+    radial-gradient(circle at 4% 10%, #cfe9fb 0 9%, transparent 9.5%);
 }
 
+.kk-head {
+  position: absolute; left: calc(var(--u) * 3); right: calc(var(--u) * 3); top: calc(var(--u) * 2.5);
+  height: calc(var(--u) * 10); display: flex; align-items: center; justify-content: space-between; gap: calc(var(--u) * 2);
+}
+.kk-logo { font-weight: 800; font-size: calc(var(--u) * 5.2); color: #ff7d1f; letter-spacing: 0.02em; white-space: nowrap; }
+.kk-logo span { color: #31b2f5; }
+.kk-eptitle { font-size: calc(var(--u) * 4.6); font-weight: 600; text-align: center; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kk-eptitle b { color: #9444d9; font-weight: 800; }
 .kk-count {
-  position: absolute; left: 50%; top: calc(var(--u) * 4);
-  transform: translateX(-50%);
-  height: calc(var(--u) * 26);
-  display: flex; align-items: center; justify-content: center;
-  font-weight: 800; line-height: 1;
-  font-size: calc(var(--u) * 24);
-  text-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 2) rgba(0, 0, 0, 0.45);
+  min-width: calc(var(--u) * 14); text-align: center; font-weight: 800; font-size: calc(var(--u) * 5);
+  background: #fff; border-radius: 999px; padding: calc(var(--u) * 0.6) calc(var(--u) * 2.2);
+  box-shadow: 0 calc(var(--u) * 0.5) calc(var(--u) * 1.5) rgba(60, 40, 100, 0.15);
+}
+.kk-chtitle { position: absolute; left: 0; right: 0; top: calc(var(--u) * 13.5); text-align: center; font-weight: 700; font-size: calc(var(--u) * 5); }
+
+.kk-board-wrap {
+  position: absolute; left: 0; right: 0; top: calc(var(--u) * 20); bottom: calc(var(--u) * 3);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 2.2);
+}
+/* the white card; its shape follows the grid (cols : rows) and is capped by both the frame's width and height */
+.kk-board {
+  position: relative;
+  --card-h: calc(var(--u) * 58);
+  width: min(92%, calc(var(--card-h) * var(--cols) / var(--rows)));
+  aspect-ratio: var(--cols) / var(--rows);
+  background: #fff; border-radius: calc(var(--u) * 3.5); padding: calc(var(--u) * 2.2);
+  box-shadow: 0 calc(var(--u) * 1.2) calc(var(--u) * 4) rgba(60, 40, 100, 0.18);
+  display: grid; grid-template-columns: 1fr; box-sizing: border-box;
+}
+.kk-grid { display: grid; grid-template-columns: repeat(var(--cols), 1fr); grid-template-rows: repeat(var(--rows), 1fr); gap: calc(var(--u) * 1.6); width: 100%; height: 100%; }
+.kk-tile {
+  border-radius: calc(var(--u) * 2.2); position: relative;
+  box-shadow: inset 0 calc(var(--u) * -0.7) 0 rgba(0, 0, 0, 0.12);
+  transition: box-shadow 0.12s ease-out, filter 0.12s ease-out;
   will-change: transform;
-  pointer-events: none;
 }
-.kk-count[data-down='1'] { color: #ffe27a; }
-
-.kk-cells {
-  position: absolute; left: calc(var(--u) * 4); right: calc(var(--u) * 4);
-  top: calc(var(--u) * 34); bottom: calc(var(--u) * 6);
-  display: grid;
-  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
-  gap: calc(var(--u) * 2.4);
+.kk-tile[data-light='1'] { box-shadow: inset 0 0 0 calc(var(--u) * 0.35) #d9d4e4, inset 0 calc(var(--u) * -0.7) 0 rgba(0, 0, 0, 0.06); }
+.kk-tile[data-state='past'] { filter: saturate(0.85) brightness(0.97); }
+.kk-tile[data-state='on'] {
+  z-index: 2; filter: saturate(1.15) brightness(1.05);
+  box-shadow: 0 0 0 calc(var(--u) * 0.9) #fff, 0 0 0 calc(var(--u) * 1.7) #2a2140, 0 calc(var(--u) * 1.4) calc(var(--u) * 3.5) rgba(42, 33, 64, 0.45), 0 0 calc(var(--u) * 4) calc(var(--u) * 1.2) var(--glow, transparent);
 }
-/* portrait: stack the cells instead of squeezing them */
-.kk-frame[data-orient='portrait'] .kk-cells { grid-template-columns: 1fr; grid-template-rows: repeat(var(--n), minmax(0, 1fr)); top: calc(var(--u) * 22); }
-.kk-frame[data-orient='portrait'] .kk-count { top: calc(var(--u) * 2); height: calc(var(--u) * 17); font-size: calc(var(--u) * 15); }
+/* sparkles / confetti / bubbles and the ripple ring, drawn over the board */
+.kk-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 6; }
 
-.kk-cell {
-  position: relative; overflow: hidden;
-  border-radius: calc(var(--u) * 3.2);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 1);
-  box-shadow: 0 calc(var(--u) * 1) calc(var(--u) * 3) rgba(0, 0, 0, 0.35), inset 0 calc(var(--u) * 0.5) 0 rgba(255, 255, 255, 0.35);
-  /* only brightness changes between "on" and "off"; the pop itself is a transform set each frame */
-  transition: opacity 0.14s ease-out, filter 0.14s ease-out;
-  will-change: transform, opacity;
+/* ▶ beside the row being read */
+.kk-rowmark {
+  position: absolute; left: calc(var(--u) * -4.2); width: calc(var(--u) * 3.6); text-align: center;
+  font-size: calc(var(--u) * 3.6); color: #ff7d1f; opacity: 0; transition: opacity 0.12s;
 }
-.kk-cell[data-state='off'] { opacity: 0.42; filter: saturate(0.7); }
-.kk-cell[data-state='on'] { opacity: 1; filter: saturate(1.15) brightness(1.06); }
+.kk-rowmark[data-on='1'] { opacity: 1; }
+.kk-rowmark:nth-child(1) { top: calc(var(--u) * 2.2 + (100% - var(--u) * 4.4) / var(--rows) * 0.5 - var(--u) * 1.8); }
+.kk-rowmark:nth-child(2) { top: calc(var(--u) * 2.2 + (100% - var(--u) * 4.4) / var(--rows) * 1.5 - var(--u) * 1.8); }
+.kk-rowmark:nth-child(3) { top: calc(var(--u) * 2.2 + (100% - var(--u) * 4.4) / var(--rows) * 2.5 - var(--u) * 1.8); }
+.kk-rowmark:nth-child(4) { top: calc(var(--u) * 2.2 + (100% - var(--u) * 4.4) / var(--rows) * 3.5 - var(--u) * 1.8); }
 
-.kk-glyph { position: absolute; inset: 12%; width: 76%; height: 76%; }
-.kk-emoji { position: relative; font-size: calc(var(--u) * 14); line-height: 1; }
+/* 1 2 3 4 under the columns */
+.kk-nums { display: grid; grid-template-columns: repeat(var(--cols), 1fr); width: min(92%, calc(var(--u) * 58 * var(--cols) / var(--rows, 2))); gap: calc(var(--u) * 1.6); padding: 0 calc(var(--u) * 2.2); box-sizing: border-box; }
 .kk-num {
-  position: absolute; left: calc(var(--u) * 2); top: calc(var(--u) * 1.2);
-  font-weight: 800; font-size: calc(var(--u) * 6); opacity: 0.85;
+  justify-self: center; display: flex; align-items: center; justify-content: center;
+  width: calc(var(--u) * 8.6); height: calc(var(--u) * 8.6); border-radius: 50%;
+  background: #fff; color: #2a2140; font-weight: 800; font-size: calc(var(--u) * 5.4);
+  box-shadow: 0 calc(var(--u) * 0.5) calc(var(--u) * 1.4) rgba(60, 40, 100, 0.2);
+  will-change: transform;
 }
-.kk-label { position: relative; font-weight: 700; font-size: calc(var(--u) * 6); text-align: center; padding: 0 calc(var(--u) * 1); }
+/* (a number lit during the count-in is dark; while a cell is read the page gives it that cell's colour inline) */
+.kk-num[data-on='1'] { background: #2a2140; color: #fff; }
+.kk-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: calc(var(--u) * 6); font-weight: 700; }
+
+/* portrait phone: the card fills the width */
+@media (max-aspect-ratio: 1/1) {
+  .kk-board { --card-h: calc(var(--u) * 100); width: min(88%, calc(var(--card-h) * var(--cols) / var(--rows))); margin-left: calc(var(--u) * 3); }
+  .kk-head { top: calc(var(--u) * 1.5); height: calc(var(--u) * 6); }
+  .kk-logo { font-size: calc(var(--u) * 3.2); }
+  .kk-eptitle { font-size: calc(var(--u) * 2.8); }
+  .kk-count { font-size: calc(var(--u) * 3); }
+  .kk-chtitle { top: calc(var(--u) * 9); font-size: calc(var(--u) * 3); }
+  .kk-board-wrap { top: calc(var(--u) * 14); }
+  .kk-num { width: calc(var(--u) * 6); height: calc(var(--u) * 6); font-size: calc(var(--u) * 3.6); }
+  .kk-nums { width: min(88%, calc(var(--u) * 100 * var(--cols) / var(--rows, 2))); margin-left: calc(var(--u) * 3); }
+}
+
+/* ---- overlays: title slide and the "hooray" ending ---- */
+.kk-overlay {
+  position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 2.5);
+  text-align: center; background: #fff7e6;
+}
+/* (absolute again: the rule below would otherwise turn it into a zero-height relative box) */
+.kk-overlay > .kk-blobs { position: absolute; z-index: 0; }
+.kk-overlay > * { position: relative; z-index: 1; }
+.kk-bigtitle { font-weight: 900; font-size: calc(var(--u) * 13); line-height: 1.05; color: #ff7d1f; text-shadow: 0 calc(var(--u) * 0.6) 0 #ffd21f; }
+.kk-bigtitle span { color: #31b2f5; text-shadow: 0 calc(var(--u) * 0.6) 0 #bfe6fb; }
+.kk-subtitle { font-weight: 800; font-size: calc(var(--u) * 7); color: #2a2140; }
+.kk-subtitle b { color: #9444d9; }
+.kk-startbtn {
+  margin-top: calc(var(--u) * 2); border: 0; cursor: pointer; font-family: inherit; font-weight: 800;
+  font-size: calc(var(--u) * 6); padding: calc(var(--u) * 2) calc(var(--u) * 8); border-radius: 999px; color: #2a2140;
+  background: linear-gradient(180deg, #ffe27a, #ffbf1f); box-shadow: 0 calc(var(--u) * 1) 0 #d9951a, 0 calc(var(--u) * 2) calc(var(--u) * 3) rgba(60, 40, 100, 0.25);
+  transition: transform 0.1s;
+}
+.kk-startbtn:active { transform: translateY(calc(var(--u) * 0.6)); }
+.kk-startbtn:disabled { opacity: 0.6; cursor: default; }
+.kk-progress { width: calc(var(--u) * 50); height: calc(var(--u) * 2); border-radius: 999px; background: rgba(42, 33, 64, 0.12); overflow: hidden; }
+.kk-progress > div { height: 100%; background: #ff7d1f; transition: width 0.15s; }
+
+.kk-hooray { background: radial-gradient(circle at 50% 38%, #fff4c9 0%, #ffe9b8 45%, #ffd9b8 100%); }
+.kk-hooray-text { font-weight: 900; font-size: calc(var(--u) * 15); color: #ff4d6d; text-shadow: 0 calc(var(--u) * 0.8) 0 #ffd21f, 0 calc(var(--u) * 1.4) calc(var(--u) * 2) rgba(0, 0, 0, 0.18); animation: kk-bounce 1.1s ease-in-out infinite; }
+.kk-hooray-sub { font-weight: 700; font-size: calc(var(--u) * 5.5); color: #2a2140; }
+.kk-hooray-art { width: min(78%, calc(var(--u) * 100)); max-height: calc(var(--u) * 52); object-fit: contain; }
+.kk-confetti { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 30; }
+@keyframes kk-bounce { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(calc(var(--u) * -1.4)) scale(1.05); } }
+@media (prefers-reduced-motion: reduce) { .kk-hooray-text { animation: none; } }

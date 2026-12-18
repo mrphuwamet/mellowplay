@@ -1,142 +1,206 @@
-import React, { useEffect, useRef } from 'react';
-import { BeatClock, BeatEmitter } from './beatClock';
-import type { BeatEvent } from './beatClock';
+import React, { useEffect, useRef, useState } from 'react';
+import { BeatClock } from './beatClock';
 import type { AudioEngine } from './audioEngine';
+import { locate, timeline } from './model';
+import { FxLayer, bounceAt, fxColor } from './effects';
+import type { FxTheme } from './effects';
 import { readableOn } from './config';
-import type { Slot, SlotShape } from './config';
+import { isLight } from './colors';
+import type { ChallengeSet, Where } from './model';
 import './kidsanuk.css';
 
-const mod = (a: number, n: number) => ((a % n) + n) % n;
-
-/** A shape drawn as SVG so it stays crisp at any size. */
-const ShapeGlyph: React.FC<{ shape: SlotShape; color: string }> = ({ shape, color }) => {
-  const common = { fill: color, stroke: color, strokeWidth: 2, strokeLinejoin: 'round' as const };
-  return (
-    <svg viewBox="0 0 100 100" className="kk-glyph" aria-hidden="true">
-      {shape === 'circle' && <circle cx="50" cy="50" r="34" {...common} />}
-      {shape === 'square' && <rect x="18" y="18" width="64" height="64" rx="8" {...common} />}
-      {shape === 'triangle' && <polygon points="50,14 88,82 12,82" {...common} />}
-      {shape === 'diamond' && <polygon points="50,10 90,50 50,90 10,50" {...common} />}
-      {shape === 'star' && <polygon points="50,8 61,38 93,38 67,57 77,89 50,69 23,89 33,57 7,38 39,38" {...common} />}
-      {shape === 'heart' && <path d="M50 86 C14 58 8 34 24 22 C36 13 48 20 50 30 C52 20 64 13 76 22 C92 34 86 58 50 86 Z" {...common} />}
-      {shape === 'hexagon' && <polygon points="50,10 85,30 85,70 50,90 15,70 15,30" {...common} />}
-      {shape === 'cross' && <path d="M38 14 H62 V38 H86 V62 H62 V86 H38 V62 H14 V38 H38 Z" {...common} />}
-    </svg>
-  );
-};
-
 export interface StageProps {
-  slots: Slot[];
+  set: ChallengeSet;
+  /** The challenge to show while the music is not running (the one selected in the editor). */
+  previewIndex: number;
   clock: BeatClock;
-  /** Where the music is. Null before the song exists: the stage then just shows the cells at rest. */
   engine: AudioEngine | null;
-  onEvent?: (e: BeatEvent) => void;
-  /** Called every frame with the latest answer, for readouts. */
+  /** Fired when the music moves to another challenge or to the intro/end, not every frame. */
+  onWhere?: (w: Where) => void;
   onFrame?: (pos: ReturnType<BeatClock['position']>, heard: number, fps: number) => void;
+  /** Sparkles / confetti / bubbles on the cell that is on. */
+  fxTheme?: FxTheme;
+  /** 0..1: how big the bounce and how many particles. */
+  fxIntensity?: number;
+  /** Drawn inside the frame (so it scales with it): the title slide and the ending. */
+  children?: React.ReactNode;
 }
 
 /**
- * The game stage: a counter (1, 2, 3, 4...) and one cell per colour. The cell for the current beat pops;
- * the rest dim. Everything moves from one animation-frame loop that asks the audio clock for the time and
- * the BeatClock for the beat — nothing is driven by timers — and writes straight to the elements, so a
- * 60 fps loop never goes through React.
+ * The stage looks like one of the show's slides: the episode on top, the challenge's colour grid in a white card,
+ * and 1-2-3-4 underneath. The cell the music is on pops with a ring of light; every cell stays fully coloured because
+ * the children read the colours ahead. All motion is driven from one animation-frame loop that asks the audio clock for the
+ * time and BeatClock for the beat, and writes straight to the elements (React only re-renders when the challenge changes).
  */
-const Stage: React.FC<StageProps> = ({ slots, clock, engine, onEvent, onFrame }) => {
+const Stage: React.FC<StageProps> = ({ set, previewIndex, clock, engine, onWhere, onFrame, fxTheme = 'sparkle', fxIntensity = 0.8, children }) => {
   const frameRef = useRef<HTMLDivElement | null>(null);
-  const cellRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const countRef = useRef<HTMLDivElement | null>(null);
-  const handlers = useRef({ onEvent, onFrame });
-  handlers.current = { onEvent, onFrame };
-  const slotsRef = useRef(slots);
-  slotsRef.current = slots;
+  const tileRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const numRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const [shown, setShown] = useState(previewIndex);
+  const shownRef = useRef(previewIndex);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fxRef = useRef<FxLayer | null>(null);
+  const uPx = useRef(6);
+  const live = useRef({ set, previewIndex, onWhere, onFrame, fxTheme, fxIntensity });
+  live.current = { set, previewIndex, onWhere, onFrame, fxTheme, fxIntensity };
 
-  // keep a unit (1% of the frame's height) and the layout direction in step with the frame's size
+  // while the music is stopped the stage follows the editor's selection
+  useEffect(() => {
+    if (!engine || (!engine.playing && engine.songTime() < 0.01)) { shownRef.current = previewIndex; setShown(previewIndex); }
+  }, [previewIndex, engine, set.id]);
+
   useEffect(() => {
     const el = frameRef.current;
     if (!el) return;
+    const fx = canvasRef.current ? new FxLayer(canvasRef.current) : null;
+    fxRef.current = fx;
     const apply = () => {
-      const r = el.getBoundingClientRect();
-      el.style.setProperty('--u', `${r.height / 100}px`);
-      el.dataset.orient = r.width / r.height < 1 ? 'portrait' : 'landscape';
+      const h = el.getBoundingClientRect().height;
+      el.style.setProperty('--u', `${h / 100}px`);
+      uPx.current = h / 100;
+      if (fx) { fx.u = h / 100; fx.resize(); }
     };
     apply();
     const ro = new ResizeObserver(apply);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); fxRef.current = null; };
   }, []);
 
   useEffect(() => {
-    const emitter = new BeatEmitter(clock);
-    const off = emitter.on((e) => handlers.current.onEvent?.(e));
-    let raf = 0;
-    let lastNow = performance.now();
-    let fps = 60;
-
+    let raf = 0, lastNow = performance.now(), fps = 60;
+    let lastKey = '';
+    let lastActive = -1, lastActiveKey = '';
+    const reduced = typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
       fps += (1000 / Math.max(1, now - lastNow) - fps) * 0.05;
       lastNow = now;
-
+      const { set: s, previewIndex: pv } = live.current;
       const heard = engine ? engine.heardTime() : 0;
-      emitter.update(heard);
+      const musicOn = !!engine && (engine.playing || engine.songTime() > 0.01);
       const pos = clock.position(heard);
-      const list = slotsRef.current;
-      const n = list.length;
-      // Before the first beat nothing is "on"; the cells rest at full brightness.
-      const active = pos.beat < 0 ? -1 : mod(pos.beatIndex, n);
-      const sinceBeat = pos.phase * clock.period; // seconds since this beat began
-      const POP = 0.25;
-      // up to ~1.15 and back within 250 ms: a quick rise, a softer settle
-      const pop = sinceBeat < POP ? Math.sin(Math.PI * Math.pow(sinceBeat / POP, 0.6)) : 0;
-      const down = pos.beat >= 0 && pos.beatInBar === 0;
+      const tl = timeline(s);
+      const w = locate(s, tl, pos.beatIndex);
 
-      for (let i = 0; i < n; i++) {
-        const el = cellRefs.current[i];
-        if (!el) continue;
-        const on = i === active;
-        el.style.transform = on ? `scale(${1 + 0.15 * pop * (down ? 1.3 : 1)})` : 'scale(1)';
-        el.dataset.state = active < 0 ? 'rest' : on ? 'on' : 'off';
+      // which challenge to show: the one the music is in, else the editor's pick. During the rest between two challenges
+      // it is the NEXT one (so the children can look at the new colours while 1-2-3-4 counts them in), unless the set says to hold.
+      let want = pv;
+      if (musicOn) {
+        if (w.state === 'intro') want = 0;
+        else if (w.state === 'rest') want = s.gapShowsNext !== false ? w.next : w.challenge;
+        else want = w.challenge;
       }
-      const c = countRef.current;
-      if (c) {
-        const label = active < 0 ? '' : String(active + 1);
-        if (c.textContent !== label) c.textContent = label;
-        const s = 1 + (down ? 0.45 : 0.3) * pop;
-        c.style.transform = `scale(${s}) rotate(${(on2(pos.beatIndex) ? 1 : -1) * 4 * pop}deg)`;
-        c.dataset.down = down ? '1' : '0';
+      if (want !== shownRef.current && want < s.challenges.length) { shownRef.current = want; setShown(want); }
+      const key = musicOn ? `${w.state}:${w.challenge}` : 'idle';
+      if (key !== lastKey) { lastKey = key; if (musicOn) live.current.onWhere?.(w); }
+
+      const ch = s.challenges[shownRef.current];
+      const active = musicOn && w.state === 'play' && w.challenge === shownRef.current ? w.cell : -1;
+      const sinceBeat = pos.phase * clock.period;
+      const POP = 0.25;
+      const pop = sinceBeat < POP ? Math.sin(Math.PI * Math.pow(sinceBeat / POP, 0.6)) : 0;
+      if (ch) {
+        const cols = ch.cols;
+        // children who ask for less movement (the device's setting) get a calm version
+        const intensity = reduced ? Math.min(0.25, live.current.fxIntensity) : live.current.fxIntensity;
+        const theme: FxTheme = reduced ? 'minimal' : live.current.fxTheme;
+        const u = uPx.current;
+        const down = active >= 0 && active % cols === 0;
+        const sign: 1 | -1 = active % 2 === 0 ? 1 : -1;
+        for (let i = 0; i < ch.cells.length; i++) {
+          const t = tileRefs.current[i];
+          if (!t) continue;
+          const on = i === active;
+          if (on) {
+            const b = bounceAt(sinceBeat, intensity, down, sign);
+            t.style.transform = `translate3d(0, ${(b.y * u).toFixed(2)}px, 0) rotate(${b.rot.toFixed(2)}deg) scale(${b.sx.toFixed(4)}, ${b.sy.toFixed(4)})`;
+          } else if (t.style.transform) t.style.transform = '';
+          const st = on ? 'on' : active >= 0 && i < active ? 'past' : 'idle';
+          if (t.dataset.state !== st) t.dataset.state = st;
+        }
+        // a new cell came on: give it its colour as a glow, and set off the sparkles and the ripple
+        const aKey = `${ch.id}:${active}`;
+        if (active >= 0 && aKey !== lastActiveKey) {
+          const tEl = tileRefs.current[active], fEl = frameRef.current, fx = fxRef.current;
+          if (tEl) {
+            const fc = fxColor(ch.cells[active]);
+            tEl.style.setProperty('--glow', fc);
+            if (fx && fEl && sinceBeat < 0.2) {
+              const r = tEl.getBoundingClientRect(), fr = fEl.getBoundingClientRect();
+              fx.burst(r.left - fr.left + r.width / 2, r.top - fr.top + r.height / 2, fc, theme, intensity, down, Math.min(r.width, r.height), sinceBeat);
+            }
+          }
+        }
+        lastActive = active; lastActiveKey = active >= 0 ? aKey : '';
+        // 1-2-3-4 pops on the cell being read, and also through the rest (a count-in), when no cell is lit
+        const countCol = active >= 0 ? active % cols : musicOn && w.state === 'rest' ? w.restIndex % cols : -1;
+        const activeCol = countCol;
+        const activeRow = active >= 0 ? Math.floor(active / cols) : -1;
+        const nb = bounceAt(sinceBeat, intensity, down, sign === 1 ? -1 : 1);
+        for (let k = 0; k < cols; k++) {
+          const nEl = numRefs.current[k];
+          if (!nEl) continue;
+          const on = k === activeCol;
+          nEl.style.transform = on ? `translate3d(0, ${(nb.y * u * 0.7).toFixed(2)}px, 0) scale(${(1 + (nb.sx - 1) * 2.4).toFixed(4)})` : '';
+          if ((nEl.dataset.on === '1') !== on) nEl.dataset.on = on ? '1' : '0';
+          // while a cell is being read its number takes that cell's colour; during the count-in (or when off) it keeps the default
+          const hex = on && active >= 0 ? fxColor(ch.cells[active]) : '';
+          if ((nEl.dataset.c || '') !== hex) { nEl.dataset.c = hex; nEl.style.background = hex; nEl.style.color = hex ? readableOn(hex) : ''; }
+        }
+        for (let r = 0; r < ch.rows; r++) { const m = rowRefs.current[r]; if (m) m.dataset.on = r === activeRow ? '1' : '0'; }
       }
-      handlers.current.onFrame?.(pos, heard, fps);
+      const fxl = fxRef.current;
+      if (fxl) { fxl.update(dt); fxl.draw(); }
+      live.current.onFrame?.(pos, heard, fps);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); off(); };
+    return () => cancelAnimationFrame(raf);
   }, [clock, engine]);
+
+  const ch = set.challenges[Math.min(shown, Math.max(0, set.challenges.length - 1))];
+  const total = set.challenges.length;
 
   return (
     <div className="kk-letterbox">
       <div className="kk-frame" ref={frameRef}>
-        <div className="kk-count" ref={countRef} aria-live="off" />
-        <div className="kk-cells" style={{ ['--n' as any]: slots.length }}>
-          {slots.map((s, i) => (
-            <div
-              key={i}
-              ref={(el) => { cellRefs.current[i] = el; }}
-              className="kk-cell"
-              data-state="rest"
-              style={{ background: s.color, color: readableOn(s.color) }}
-            >
-              <ShapeGlyph shape={s.shape} color={readableOn(s.color) === '#ffffff' ? 'rgba(255,255,255,0.28)' : 'rgba(17,24,39,0.18)'} />
-              {s.emoji && <span className="kk-emoji">{s.emoji}</span>}
-              <span className="kk-num">{i + 1}</span>
-              {s.label && <span className="kk-label">{s.label}</span>}
+        <div className="kk-blobs" aria-hidden="true" />
+        <header className="kk-head">
+          <div className="kk-logo">คิดสนุก <span>1 2 3 4</span></div>
+          <div className="kk-eptitle"><b>{set.episode}</b>{set.title ? ` : ${set.title}` : ''}</div>
+          <div className="kk-count">{total ? `${Math.min(shown + 1, total)}/${total}` : ''}</div>
+        </header>
+        {ch ? (
+          <>
+            {ch.title && <div className="kk-chtitle">{ch.title}</div>}
+            <div className="kk-board-wrap">
+              <div className="kk-board" style={{ ['--cols' as any]: ch.cols, ['--rows' as any]: ch.rows }}>
+                {Array.from({ length: ch.rows }, (_, r) => (
+                  <div key={r} className="kk-rowmark" ref={(el) => { rowRefs.current[r] = el; }} data-on="0" aria-hidden="true">▶</div>
+                ))}
+                <div className="kk-grid">
+                  {ch.cells.map((hex, i) => (
+                    <div key={`${ch.id}-${i}`} ref={(el) => { tileRefs.current[i] = el; }} className="kk-tile" data-state="idle"
+                      data-light={isLight(hex) ? '1' : '0'} style={{ background: hex }} />
+                  ))}
+                </div>
+              </div>
+              <div className="kk-nums" style={{ ['--cols' as any]: ch.cols, ['--rows' as any]: ch.rows }}>
+                {Array.from({ length: ch.cols }, (_, k) => (
+                  <div key={k} ref={(el) => { numRefs.current[k] = el; }} className="kk-num" data-on="0">{k + 1}</div>
+                ))}
+              </div>
             </div>
-          ))}
-        </div>
+          </>
+        ) : (
+          <div className="kk-empty">ยังไม่มีโจทย์ในชุดนี้</div>
+        )}
+        <canvas className="kk-fx" ref={canvasRef} aria-hidden="true" />
+        {children}
       </div>
     </div>
   );
 };
-
-// a tiny alternating sign so the counter tilts left, then right, on successive beats
-function on2(i: number) { return (i & 1) === 0; }
 
 export default Stage;

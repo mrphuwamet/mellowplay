@@ -13,17 +13,15 @@ export interface Slot {
 export const SHAPES: SlotShape[] = ['circle', 'star', 'square', 'triangle', 'diamond', 'heart', 'hexagon', 'cross'];
 
 /**
- * Default beat map for Kidsanuk_1234.wav, MEASURED from the file (onset analysis of the real audio):
- *   - 78.26 BPM and a 66.400 s duration agree with the brief; the tempo does not drift over the whole song
- *     (the first and last quarters line up within 6 ms).
- *   - the first beat falls at ~0.724 s (the brief's 0.21 s scores worse than a random phase on this file).
- *   - which of the four beats is the bar's "1" cannot be decided from the audio alone (kick lands on 1 and 3),
- *     so it must be confirmed by ear with the metronome; the Calibrate tool exists for that.
- * Section start times are the brief's rough guesses, to be set by the team.
+ * Default beat map for Kidsanuk_1234.wav, as TUNED BY EAR by the team with the metronome:
+ *   - 156.52 BPM, first beat at 4.7238 s. That is twice the 78.26 BPM that onset analysis of the audio measures (the tempo
+ *     is steady over the whole song), i.e. one colour cell per beat of the doubled pulse; a row of 4 cells is then one bar.
+ *   - the file is 66.400 s long.
+ * Section start times are the brief's rough guesses and are not used for the game itself.
  */
 export const DEFAULT_BEATMAP: BeatMap = {
-  bpm: 78.26,
-  offsetSec: 0.724,
+  bpm: 156.52,
+  offsetSec: 4.7238,
   beatsPerBar: 4,
   durationSec: 66.4,
   latencyMs: 0,
