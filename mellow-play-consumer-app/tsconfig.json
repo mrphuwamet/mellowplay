@@ -18,5 +18,7 @@
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Node-run tests (node --test) use Node's own types; the web build does not need to type-check them.
+  "exclude": ["src/**/*.test.ts"]
 }

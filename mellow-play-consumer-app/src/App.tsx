@@ -39,6 +39,8 @@ import PackagePurchaseSuccess from './pages/PackagePurchaseSuccess';
 import InviteAccess from './pages/InviteAccess';
 // Loaded on demand: the game ships a canvas engine most visitors never need.
 const PrizeDrawPlay = React.lazy(() => import('./pages/play/PrizeDrawPlay'));
+// Kidsanuk 1-2-3-4 rhythm game. Its own prefix (/game/): /play/ is already the prize draw.
+const KidsanukDemo = React.lazy(() => import('./game/kidsanuk/KidsanukDemo'));
 import CheckinQr from './pages/CheckinQr';
 import { useChildStore } from './store/useChildStore';
 import { LanguageProvider } from './LanguageContext';
@@ -98,7 +100,7 @@ const AppContent = () => {
     const isGuest = localStorage.getItem('mellow_guest') === 'true';
     const isAuthPage = location.pathname === '/login' || location.pathname === '/register' || location.pathname === '/forgot-password';
 
-    if (!token && !isGuest && !isAuthPage && !location.pathname.startsWith('/play/')) {
+    if (!token && !isGuest && !isAuthPage && !location.pathname.startsWith('/play/') && !location.pathname.startsWith('/game/')) {
       // A visitor with no session — most often someone opening a link shared
       // from outside the app — should land straight on the page they opened
       // instead of being bounced to the login screen first. Drop them into
@@ -110,7 +112,7 @@ const AppContent = () => {
 
   React.useEffect(() => {
     // The path of a prize-draw link is its secret; it must not reach analytics.
-    if (location.pathname.startsWith('/play/')) return;
+    if (location.pathname.startsWith('/play/') || location.pathname.startsWith('/game/')) return;
     pingVisit(location.pathname);
   }, [location.pathname]);
 
@@ -129,7 +131,15 @@ const AppContent = () => {
     }
   }, [fetchChildren]); // Only fetch once when store initializes
 
-  // The game owns the whole screen: no sidebar, no bottom bar, no app chrome.
+  // The games own the whole screen: no sidebar, no bottom bar, no app chrome.
+  if (location.pathname.startsWith('/game/')) {
+    return (
+      <React.Suspense fallback={null}>
+        <Routes><Route path="/game/kidsanuk-1234/demo" element={<KidsanukDemo />} /></Routes>
+      </React.Suspense>
+    );
+  }
+
   if (location.pathname.startsWith('/play/')) {
     return (
       <React.Suspense fallback={null}>

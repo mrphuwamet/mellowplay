@@ -1,0 +1,67 @@
+/* คิดสนุก 1 2 3 4: the stage. Sizes come from --u (1% of the frame's height), set by the component, so it scales to a TV, a tablet or a phone. */
+
+.kk-letterbox {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  background: #0b1020;
+}
+/* 16:9 for the TV, centred with bars on other shapes. On a tall narrow screen it fills the screen instead (portrait layout). */
+.kk-frame {
+  position: relative;
+  width: min(100%, calc(100dvh * 16 / 9));
+  aspect-ratio: 16 / 9;
+  max-height: 100%;
+  overflow: hidden;
+  background: radial-gradient(120% 120% at 50% 0%, #2b2f6b 0%, #15183a 55%, #0b1020 100%);
+  font-family: 'Prompt', 'Noto Sans Thai Looped', 'Sarabun', system-ui, sans-serif;
+  color: #fff;
+  --u: 6px;
+  user-select: none; -webkit-user-select: none;
+}
+@media (max-aspect-ratio: 1/1) {
+  .kk-frame { width: 100%; height: 100%; aspect-ratio: auto; max-height: none; }
+}
+
+.kk-count {
+  position: absolute; left: 50%; top: calc(var(--u) * 4);
+  transform: translateX(-50%);
+  height: calc(var(--u) * 26);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 800; line-height: 1;
+  font-size: calc(var(--u) * 24);
+  text-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 2) rgba(0, 0, 0, 0.45);
+  will-change: transform;
+  pointer-events: none;
+}
+.kk-count[data-down='1'] { color: #ffe27a; }
+
+.kk-cells {
+  position: absolute; left: calc(var(--u) * 4); right: calc(var(--u) * 4);
+  top: calc(var(--u) * 34); bottom: calc(var(--u) * 6);
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: calc(var(--u) * 2.4);
+}
+/* portrait: stack the cells instead of squeezing them */
+.kk-frame[data-orient='portrait'] .kk-cells { grid-template-columns: 1fr; grid-template-rows: repeat(var(--n), minmax(0, 1fr)); top: calc(var(--u) * 22); }
+.kk-frame[data-orient='portrait'] .kk-count { top: calc(var(--u) * 2); height: calc(var(--u) * 17); font-size: calc(var(--u) * 15); }
+
+.kk-cell {
+  position: relative; overflow: hidden;
+  border-radius: calc(var(--u) * 3.2);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 1);
+  box-shadow: 0 calc(var(--u) * 1) calc(var(--u) * 3) rgba(0, 0, 0, 0.35), inset 0 calc(var(--u) * 0.5) 0 rgba(255, 255, 255, 0.35);
+  /* only brightness changes between "on" and "off"; the pop itself is a transform set each frame */
+  transition: opacity 0.14s ease-out, filter 0.14s ease-out;
+  will-change: transform, opacity;
+}
+.kk-cell[data-state='off'] { opacity: 0.42; filter: saturate(0.7); }
+.kk-cell[data-state='on'] { opacity: 1; filter: saturate(1.15) brightness(1.06); }
+
+.kk-glyph { position: absolute; inset: 12%; width: 76%; height: 76%; }
+.kk-emoji { position: relative; font-size: calc(var(--u) * 14); line-height: 1; }
+.kk-num {
+  position: absolute; left: calc(var(--u) * 2); top: calc(var(--u) * 1.2);
+  font-weight: 800; font-size: calc(var(--u) * 6); opacity: 0.85;
+}
+.kk-label { position: relative; font-weight: 700; font-size: calc(var(--u) * 6); text-align: center; padding: 0 calc(var(--u) * 1); }
