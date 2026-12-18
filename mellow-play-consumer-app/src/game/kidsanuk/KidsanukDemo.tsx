@@ -4,6 +4,7 @@ import type { BeatMap } from './beatClock';
 import { AudioEngine } from './audioEngine';
 import Stage from './Stage';
 import StudioPanel from './StudioPanel';
+import FullscreenBar from './FullscreenBar';
 import { Hooray, TitleCard } from './Overlays';
 import { DEFAULT_BEATMAP } from './config';
 import { FX_THEME_NAMES } from './effects';
@@ -89,6 +90,61 @@ const KidsanukDemo: React.FC = () => {
     engineRef.current?.refreshMetronome();
   }, [clock]);
 
+  // ---- full screen --------------------------------------------------------------
+  // The stage box (the picture plus the floating control bar) is what goes full screen, so the controls come with it.
+  // Where the browser cannot do real full screen (iPhone Safari) the same box simply fills the page instead.
+  const stageBoxRef = useRef<HTMLDivElement | null>(null);
+  const [realFs, setRealFs] = useState(false);
+  const [pseudoFs, setPseudoFs] = useState(false);
+  const fs = realFs || pseudoFs;
+  const [barVisible, setBarVisible] = useState(true);
+  const barHold = useRef(false);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fsOn = useRef(false); fsOn.current = fs;
+
+  const fsElement = () => (document as any).fullscreenElement || (document as any).webkitFullscreenElement || null;
+  const enterFs = async () => {
+    const el = stageBoxRef.current as any;
+    if (!el) return;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) { try { await req.call(el); return; } catch { /* refused: fall back to filling the page */ } }
+    setPseudoFs(true);
+  };
+  const exitFs = async () => {
+    if (fsElement()) { try { await ((document as any).exitFullscreen || (document as any).webkitExitFullscreen).call(document); } catch { /* ignore */ } }
+    setPseudoFs(false);
+  };
+  const toggleFs = () => { if (fsOn.current) exitFs(); else enterFs(); };
+
+  useEffect(() => {
+    const sync = () => setRealFs(!!fsElement() && fsElement() === stageBoxRef.current);
+    document.addEventListener('fullscreenchange', sync);
+    document.addEventListener('webkitfullscreenchange', sync);
+    return () => { document.removeEventListener('fullscreenchange', sync); document.removeEventListener('webkitfullscreenchange', sync); };
+  }, []);
+
+  /** Show the bar, and (re)start the countdown that hides it again. */
+  const poke = useCallback(() => {
+    setBarVisible(true);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => { if (!barHold.current && fsOn.current) setBarVisible(false); }, 3000);
+  }, []);
+  const holdBar = useCallback((holding: boolean) => { barHold.current = holding; if (holding) poke(); }, [poke]);
+  useEffect(() => { if (fs) poke(); else { setBarVisible(true); if (hideTimer.current) clearTimeout(hideTimer.current); } }, [fs, poke]);
+  useEffect(() => () => { if (hideTimer.current) clearTimeout(hideTimer.current); }, []);
+
+  // Keep the screen awake while the music plays (a TV or tablet would otherwise dim and sleep mid-song).
+  useEffect(() => {
+    let lock: any = null, gone = false;
+    const acquire = async () => {
+      try { if (status === 'playing' && 'wakeLock' in navigator && document.visibilityState === 'visible') { const l = await (navigator as any).wakeLock.request('screen'); if (gone) l.release?.().catch(() => {}); else lock = l; } } catch { /* not allowed or not supported */ }
+    };
+    acquire();
+    const onVis = () => { if (document.visibilityState === 'visible') acquire(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { gone = true; document.removeEventListener('visibilitychange', onVis); lock?.release?.().catch(() => {}); };
+  }, [status]);
+
   // ---- transport ----------------------------------------------------------------
   const startSecOf = (i: number) => Math.max(0, clock.timeOfBeat(challengeStartBeat(setRef.current, tlRef.current, i)) - LEAD_BEATS * clock.period);
   const play = async (from?: number) => { if (!engine) return; setStarted(true); await engine.play(from ?? (status === 'ended' ? 0 : undefined)); setStatus('playing'); };
@@ -123,10 +179,15 @@ const KidsanukDemo: React.FC = () => {
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const t = ev.target as HTMLElement;
-      if (t && /INPUT|TEXTAREA|SELECT/.test(t.tagName) && (t as HTMLInputElement).type !== 'range') return;
+      const onRange = !!t && t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'range';
+      if (t && /INPUT|TEXTAREA|SELECT/.test(t.tagName) && !onRange) return;
       if (ev.code === 'Space') { ev.preventDefault(); toggle(); }
       else if (ev.code === 'Home') { ev.preventDefault(); restart(); }
-      else if (ev.code === 'ArrowRight' || ev.code === 'ArrowLeft') {
+      else if (ev.code === 'KeyF') { ev.preventDefault(); toggleFs(); }
+      else if (ev.code === 'Escape' && pseudoFs) { ev.preventDefault(); exitFs(); }
+      if (fsOn.current) poke();
+      // (a focused slider uses the arrows itself; Alt + arrows belong to the editor's own shortcuts)
+      else if ((ev.code === 'ArrowRight' || ev.code === 'ArrowLeft') && !onRange && !ev.altKey) {
         const n = setRef.current.challenges.length; if (!n) return;
         choose(Math.max(0, Math.min(n - 1, selected + (ev.code === 'ArrowRight' ? 1 : -1))));
       }
@@ -160,20 +221,45 @@ const KidsanukDemo: React.FC = () => {
 
   return (
     <div className="fixed inset-0 flex flex-col bg-[#1b1530] text-white md:flex-row">
-      <div className="relative min-h-0 flex-1">
+      <div
+        ref={stageBoxRef}
+        className={(pseudoFs ? 'fixed inset-0 z-50 ' : 'relative min-h-0 flex-1 ') + 'bg-[#1b1530]'}
+        style={{ cursor: fs && !barVisible ? 'none' : undefined }}
+        onPointerMove={() => { if (fsOn.current) poke(); }}
+        onPointerDown={() => { if (fsOn.current) poke(); }}
+        onDoubleClick={toggleFs}
+      >
         <Stage set={set} previewIndex={selected} clock={clock} engine={engine} onWhere={onWhere} onFrame={onFrame} fxTheme={fx.theme} fxIntensity={fx.intensity}>
           {!started && <TitleCard set={set} status={status === 'error' ? 'error' : status === 'loading' ? 'loading' : 'ready'} progress={progress} error={error} onStart={() => play(0)} />}
           {celebrating && <Hooray image={set.celebrationImage} onReplay={restart} />}
         </Stage>
+
+        {!fs && (
+          <button
+            onClick={toggleFs} aria-label="เต็มจอ" title="เต็มจอ (F หรือดับเบิลคลิกที่เวที)"
+            className="absolute right-3 top-3 z-30 flex h-11 w-11 items-center justify-center rounded-xl bg-black/45 text-xl text-white opacity-60 backdrop-blur hover:opacity-100"
+          >⛶</button>
+        )}
+
+        {fs && (
+          <FullscreenBar
+            visible={barVisible} playing={status === 'playing'} canPlay={status !== 'loading' && status !== 'error'}
+            pos={pos} duration={map.durationSec} selected={selected} count={set.challenges.length} playingIndex={playingIndex} volume={volume}
+            onSeekPreview={(v) => { setDragging(true); setPos(v); }}
+            onSeekCommit={(v) => { seek(v); setDragging(false); }}
+            onChoose={choose} onToggle={toggle} onRestart={restart} onVolume={setVolume} onExit={exitFs} onHold={holdBar}
+          />
+        )}
       </div>
 
-      <aside className="w-full shrink-0 overflow-y-auto bg-[#241b45] p-4 text-sm md:w-[400px]" aria-label="เครื่องมือ">
+      <aside className={'w-full shrink-0 overflow-y-auto bg-[#241b45] p-4 text-sm md:w-[400px]' + (pseudoFs ? ' hidden' : '')} aria-label="เครื่องมือ">
         <h1 className="mb-3 text-lg font-extrabold">สตูดิโอ · คิดสนุก 1 2 3 4</h1>
 
         <div className="mb-2 flex flex-wrap gap-2">
           <button className={btn} onClick={toggle} disabled={status === 'loading' || status === 'error'}>{status === 'playing' ? '⏸ หยุด' : '▶ เล่น'}</button>
           <button className={btn} onClick={restart} disabled={status === 'loading' || status === 'error'} title="เริ่มเพลงใหม่ที่ 0:00 (ปุ่ม Home)">⏮ เริ่มใหม่ (0:00)</button>
           <button className={btn} onClick={() => playFrom(selected)} disabled={status === 'loading' || status === 'error'}>▶ เล่นจากข้อ {selected + 1}</button>
+          <button className={btn} onClick={toggleFs} title="เต็มจอ (ปุ่ม F)">⛶ เต็มจอ</button>
         </div>
         <div className="mb-3">
           <input type="range" min={0} max={map.durationSec} step={0.01} value={pos} aria-label="เลื่อนเวลาเพลง" className="w-full"

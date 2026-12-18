@@ -2,8 +2,8 @@ import { blankChallenge } from './model.ts';
 import type { Challenge } from './model.ts';
 
 /**
- * Automatic challenge generator: give it the colours to use, how many challenges, and how the difficulty should move,
- * and it fills the set.
+ * Automatic challenge generator: give it the colours to use, which difficulty levels are allowed and how they are arranged, and it
+ * fills the set.
  *
  * Difficulty is about what the child has to do on the beat, so it is built from RUNS (how many beats a colour stays):
  *   level 1 (easy)   every colour lasts 2 beats      red red yellow yellow     - the pattern changes every other beat
@@ -15,32 +15,40 @@ import type { Challenge } from './model.ts';
 
 export type Level = 1 | 2 | 3;
 export const LEVEL_NAMES: Record<Level, string> = { 1: 'ง่าย', 2: 'กลาง', 3: 'ยาก' };
+export const ALL_LEVELS: Level[] = [1, 2, 3];
 
-export type Plan =
-  | 'alternate' // easy, hard, easy, hard ...
-  | 'cycle'     // easy, medium, hard, easy, medium, hard ...
-  | 'ramp'      // gets harder through the set: first third easy, middle medium, last third hard
-  | 'fixed'     // one level for the whole set
-  | 'random';
+/** How the allowed levels are laid out across the set. */
+export type Arrangement =
+  | 'alternate' // take the allowed levels in turn: easy, hard, easy, hard ...  (or easy, medium, hard, easy ...)
+  | 'ramp'      // gets harder through the set: the first part easiest, the last part hardest
+  | 'random';   // any allowed level, at random
 
-export const PLAN_NAMES: Record<Plan, string> = {
-  alternate: 'สลับ ง่าย – ยาก',
-  cycle: 'วน ง่าย – กลาง – ยาก',
+export const ARRANGEMENT_NAMES: Record<Arrangement, string> = {
+  alternate: 'สลับกันไป (เช่น ง่าย-ยาก-ง่าย-ยาก)',
   ramp: 'ค่อย ๆ ยากขึ้นทั้งชุด',
-  fixed: 'ระดับเดียวทั้งชุด',
   random: 'สุ่มระดับ',
 };
 
-/** The level of each of `count` challenges under a plan. */
-export function levelsFor(plan: Plan, count: number, fixed: Level = 2, rand: () => number = Math.random): Level[] {
+/** The allowed levels, de-duplicated and easiest first. Throws if none is allowed. */
+export function normalizeLevels(levels: Level[]): Level[] {
+  const l = ALL_LEVELS.filter((x) => levels.includes(x));
+  if (!l.length) throw new Error('ต้องเลือกอย่างน้อย 1 ระดับ');
+  return l;
+}
+
+/** The level of the `index`-th challenge when levels are taken in turn (or at random). */
+export function nextLevel(levels: Level[], arrangement: Arrangement, index: number, rand: () => number = Math.random): Level {
+  const l = normalizeLevels(levels);
+  return arrangement === 'random' ? l[Math.floor(rand() * l.length)] : l[((index % l.length) + l.length) % l.length];
+}
+
+/** The level of each of `count` challenges, using only the allowed levels. */
+export function levelsFor(levels: Level[], arrangement: Arrangement, count: number, rand: () => number = Math.random): Level[] {
+  const l = normalizeLevels(levels);
   return Array.from({ length: count }, (_, i): Level => {
-    switch (plan) {
-      case 'alternate': return i % 2 === 0 ? 1 : 3;
-      case 'cycle': return ((i % 3) + 1) as Level;
-      case 'ramp': return i / count < 1 / 3 ? 1 : i / count < 2 / 3 ? 2 : 3;
-      case 'fixed': return fixed;
-      default: return (1 + Math.floor(rand() * 3)) as Level;
-    }
+    if (arrangement === 'ramp') return l[Math.min(l.length - 1, Math.floor((i * l.length) / count))];
+    if (arrangement === 'random') return l[Math.floor(rand() * l.length)];
+    return l[i % l.length];
   });
 }
 
@@ -63,16 +71,34 @@ export interface GenOptions {
   colors: string[];
   rows: number;
   cols: number;
+  /**
+   * When true a challenge does not have to use every colour given: each one draws its own random subset (at least `minColors`
+   * of them). When false (default) the colours are spread so that they all tend to appear in each challenge.
+   */
+  allowPartial?: boolean;
+  /** With allowPartial: the fewest colours one challenge may use (default 2, never more than were given). */
+  minColors?: number;
   rand?: () => number;
+}
+
+/** A random subset of `colors` with between `min` and all of them. */
+function pickSubset(colors: string[], min: number, rand: () => number): string[] {
+  const lo = Math.max(2, Math.min(min, colors.length));
+  const n = lo + Math.floor(rand() * (colors.length - lo + 1));
+  const pool = [...colors];
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  return pool.slice(0, n);
 }
 
 /** One challenge's cells at a given level. `avoid` holds patterns already used, which are skipped when possible. */
 export function generateCells(opts: GenOptions, level: Level, avoid: Set<string> = new Set()): { cells: string[]; duplicate: boolean } {
-  const { colors, rows, cols } = opts;
+  const { rows, cols } = opts;
   const rand = opts.rand ?? Math.random;
-  if (colors.length < 2) throw new Error('ต้องเลือกอย่างน้อย 2 สี');
+  if (opts.colors.length < 2) throw new Error('ต้องเลือกอย่างน้อย 2 สี');
   let last: string[] = [];
   for (let attempt = 0; attempt < 80; attempt++) {
+    // (a new subset on every attempt, so a pattern that is already taken can also be avoided by using other colours)
+    const colors = opts.allowPartial ? pickSubset(opts.colors, opts.minColors ?? 2, rand) : opts.colors;
     const runs: number[] = [];
     for (let r = 0; r < rows; r++) runs.push(...runsFor(cols, level, rand));
     // (a run never spans two rows: each row's runs are laid out on their own, so a row always starts a new colour)
@@ -83,8 +109,8 @@ export function generateCells(opts: GenOptions, level: Level, avoid: Set<string>
       let cands = colors.filter((c) => c !== prev);
       // on the hard level with 3+ colours, mostly avoid the "A B A B" rhythm
       if (level === 3 && colors.length >= 3 && rand() < 0.7) { const f = cands.filter((c) => c !== prev2); if (f.length) cands = f; }
-      // prefer colours not yet used much in this challenge, so they all appear
-      const w = cands.map((c) => 1 / (1 + (usage.get(c) ?? 0) * 1.5));
+      // prefer colours not yet used much in this challenge, so they all appear (unless partial use was asked for)
+      const w = cands.map((c) => (opts.allowPartial ? 1 : 1 / (1 + (usage.get(c) ?? 0) * 1.5)));
       let pick = rand() * w.reduce((a, b) => a + b, 0), idx = 0;
       for (; idx < cands.length - 1; idx++) { pick -= w[idx]; if (pick < 0) break; }
       const c = cands[idx];
@@ -101,13 +127,13 @@ export function generateCells(opts: GenOptions, level: Level, avoid: Set<string>
 export interface GenResult { challenges: Challenge[]; levels: Level[]; duplicates: number }
 
 /**
- * Builds `count` challenges. Patterns are kept different from each other (and a challenge is never the same as the one
- * before it); with very few colours there are only so many different patterns, so some may have to repeat, and
- * `duplicates` says how many.
+ * Builds `count` challenges using only the allowed `levels`, laid out by `arrangement`. Patterns are kept different from each
+ * other (and a challenge is never the same as the one before it); with very few colours there are only so many different
+ * patterns, so some may have to repeat, and `duplicates` says how many.
  */
-export function generateChallenges(opts: GenOptions & { count: number; plan: Plan; level?: Level; startNumber?: number; existing?: string[][] }): GenResult {
+export function generateChallenges(opts: GenOptions & { count: number; levels: Level[]; arrangement: Arrangement; startNumber?: number; existing?: string[][] }): GenResult {
   const rand = opts.rand ?? Math.random;
-  const levels = levelsFor(opts.plan, opts.count, opts.level ?? 2, rand);
+  const levels = levelsFor(opts.levels, opts.arrangement, opts.count, rand);
   const used = new Set<string>((opts.existing ?? []).map((c) => c.join('')));
   const out: Challenge[] = [];
   let duplicates = 0;

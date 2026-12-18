@@ -5,8 +5,8 @@ import { exportSet, importSets } from './store';
 import { MAX_CUSTOM_COLORS } from './model';
 import { SIMILAR_DELTA_E, deltaE, isLight, normalizeHex, shade, similarPairs } from './colors';
 import { readableOn } from './config';
-import { LEVEL_NAMES, PLAN_NAMES, generateCells, generateChallenges } from './generate';
-import type { Level, Plan } from './generate';
+import { ALL_LEVELS, ARRANGEMENT_NAMES, LEVEL_NAMES, generateCells, generateChallenges, nextLevel } from './generate';
+import type { Arrangement, Level } from './generate';
 import type { StudioState } from './store';
 
 const btn = 'rounded-lg border border-white/30 bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20 active:scale-95 disabled:opacity-40';
@@ -40,8 +40,13 @@ const StudioPanel: React.FC<Props> = ({ studio, setStudio, selected, onSelect, p
   const fileRef = useRef<HTMLInputElement | null>(null);
   const imgRef = useRef<HTMLInputElement | null>(null);
   // ---- auto generator settings
-  const [plan, setPlan] = useState<Plan>('alternate');
-  const [fixedLevel, setFixedLevel] = useState<Level>(2);
+  // which difficulty levels may be generated (any non-empty choice), and how they are laid out
+  const [levelsOn, setLevelsOn] = useState<Level[]>([1, 3]);
+  const [arrangement, setArrangement] = useState<Arrangement>('alternate');
+  // a challenge need not use every colour that was ticked
+  const [allowPartial, setAllowPartial] = useState(false);
+  const [minColors, setMinColors] = useState(2);
+  const toggleLevel = (l: Level) => setLevelsOn((cur) => (cur.includes(l) ? (cur.length > 1 ? cur.filter((x) => x !== l) : cur) : [...cur, l].sort() as Level[]));
   const [genCount, setGenCount] = useState(10);
   const [genRows, setGenRows] = useState(2);
   const [genCols, setGenCols] = useState(4);
@@ -58,6 +63,23 @@ const StudioPanel: React.FC<Props> = ({ studio, setStudio, selected, onSelect, p
   const similar = similarPairs(autoColors);
 
   useEffect(() => { const up = () => { painting.current = false; }; window.addEventListener('pointerup', up); return () => window.removeEventListener('pointerup', up); }, []);
+
+  // Shortcuts to step through the challenges while editing. Alt + arrows and PageUp / PageDown work even while typing in a field
+  // (plain arrows would move the text cursor there, so the page leaves those to the field and handles them only elsewhere).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const n = set.challenges.length;
+      if (!n) return;
+      const alt = e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight');
+      const page = e.code === 'PageUp' || e.code === 'PageDown';
+      if (!alt && !page) return;
+      e.preventDefault(); // (Alt + left is also the browser's "back": it must not navigate away from the page being edited)
+      const dir = e.code === 'ArrowRight' || e.code === 'PageDown' ? 1 : -1;
+      onSelect(Math.max(0, Math.min(n - 1, selected + dir)));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected, set.challenges.length, onSelect]);
   const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 3500); };
 
   const upSet = (fn: (s: ChallengeSet) => ChallengeSet) => setStudio((st) => ({ ...st, sets: st.sets.map((s) => (s.id === set.id ? fn(s) : s)) }));
@@ -84,8 +106,8 @@ const StudioPanel: React.FC<Props> = ({ studio, setStudio, selected, onSelect, p
     const base = ch ?? blankChallenge();
     const c = blankChallenge(`โจทย์ ${set.challenges.length + 1}`, base.rows, base.cols);
     if (autoColors.length >= 2) {
-      const lv: Level = plan === 'fixed' ? fixedLevel : 2;
-      c.cells = generateCells({ colors: autoColors, rows: c.rows, cols: c.cols }, lv, new Set(set.challenges.map((x) => x.cells.join('')))).cells; c.level = lv;
+      const lv: Level = nextLevel(levelsOn, arrangement, set.challenges.length);
+      c.cells = generateCells({ colors: autoColors, rows: c.rows, cols: c.cols, allowPartial, minColors }, lv, new Set(set.challenges.map((x) => x.cells.join('')))).cells; c.level = lv;
     } else c.cells = randomPairs(c.rows, c.cols);
     const at = (ch ? selected : set.challenges.length - 1) + 1;
     upSet((s) => ({ ...s, challenges: [...s.challenges.slice(0, at), c, ...s.challenges.slice(at)] })); onSelect(at);
@@ -133,7 +155,7 @@ const StudioPanel: React.FC<Props> = ({ studio, setStudio, selected, onSelect, p
     const count = Math.max(1, Math.min(60, genCount));
     if (mode === 'replace' && set.challenges.length > 0 && !window.confirm(`แทนที่โจทย์ทั้ง ${set.challenges.length} ข้อของชุดนี้ด้วยโจทย์ใหม่ ${count} ข้อ? (ที่แก้ไว้จะหาย)`)) return;
     const g = generateChallenges({
-      colors: autoColors, rows: genRows, cols: genCols, count, plan, level: fixedLevel,
+      colors: autoColors, rows: genRows, cols: genCols, count, levels: levelsOn, arrangement, allowPartial, minColors,
       startNumber: mode === 'append' ? set.challenges.length + 1 : 1,
       existing: mode === 'append' ? set.challenges.map((c) => c.cells) : [],
     });
@@ -147,7 +169,7 @@ const StudioPanel: React.FC<Props> = ({ studio, setStudio, selected, onSelect, p
     if (!ch) return;
     if (autoColors.length < 2) { flash('เลือกอย่างน้อย 2 สีในส่วน "สุ่มโจทย์อัตโนมัติ" ก่อน'); return; }
     const others = new Set(set.challenges.filter((_, k) => k !== selected).map((c) => c.cells.join('')));
-    const r = generateCells({ colors: autoColors, rows: ch.rows, cols: ch.cols }, level, others);
+    const r = generateCells({ colors: autoColors, rows: ch.rows, cols: ch.cols, allowPartial, minColors }, level, others);
     upCh(selected, (c) => ({ ...c, cells: r.cells, level }));
   };
 
@@ -294,15 +316,28 @@ const StudioPanel: React.FC<Props> = ({ studio, setStudio, selected, onSelect, p
           <label>แถว <input type="number" min={MIN_ROWS} max={MAX_ROWS} value={genRows} onChange={(e) => setGenRows(Math.max(MIN_ROWS, Math.min(MAX_ROWS, parseInt(e.target.value, 10) || 2)))} className="w-12 rounded bg-white/10 px-1 py-0.5" /></label>
           <label>ช่อง/แถว <input type="number" min={MIN_COLS} max={MAX_COLS} value={genCols} onChange={(e) => setGenCols(Math.max(MIN_COLS, Math.min(MAX_COLS, parseInt(e.target.value, 10) || 4)))} className="w-12 rounded bg-white/10 px-1 py-0.5" /></label>
         </div>
-        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-          <label className="flex items-center gap-1">ความยาก
-            <select value={plan} onChange={(e) => setPlan(e.target.value as Plan)} className="rounded bg-white/10 px-1 py-1" aria-label="รูปแบบความยาก">
-              {(Object.keys(PLAN_NAMES) as Plan[]).map((k) => <option key={k} value={k} className="text-black">{PLAN_NAMES[k]}</option>)}
-            </select></label>
-          {plan === 'fixed' && (
-            <select value={fixedLevel} onChange={(e) => setFixedLevel(parseInt(e.target.value, 10) as Level)} className="rounded bg-white/10 px-1 py-1" aria-label="ระดับ">
-              {([1, 2, 3] as Level[]).map((l) => <option key={l} value={l} className="text-black">{LEVEL_NAMES[l]}</option>)}
-            </select>)}
+        <div className="mb-2 text-xs">
+          <p className="mb-1 opacity-80">ระดับที่จะสุ่มให้ (เลือกได้หลายระดับ อย่างน้อย 1)</p>
+          <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="ระดับความยากที่ใช้">
+            {ALL_LEVELS.map((l) => {
+              const on = levelsOn.includes(l);
+              return (
+                <button key={l} role="checkbox" aria-checked={on} aria-label={`ระดับ${LEVEL_NAMES[l]}`} onClick={() => toggleLevel(l)}
+                  className={'rounded-full border px-3 py-1 font-bold ' + (on ? (l === 1 ? 'border-green-300 bg-green-500/40' : l === 2 ? 'border-amber-300 bg-amber-400/40' : 'border-red-300 bg-red-500/40') : 'border-white/25 bg-white/5 opacity-60')}>
+                  {on ? '✓ ' : ''}{LEVEL_NAMES[l]}
+                </button>
+              );
+            })}
+            <label className="ml-1 flex items-center gap-1">จัดเรียง
+              <select value={arrangement} onChange={(e) => setArrangement(e.target.value as Arrangement)} disabled={levelsOn.length < 2} className="rounded bg-white/10 px-1 py-1 disabled:opacity-40" aria-label="การจัดเรียงระดับ">
+                {(Object.keys(ARRANGEMENT_NAMES) as Arrangement[]).map((k) => <option key={k} value={k} className="text-black">{ARRANGEMENT_NAMES[k]}</option>)}
+              </select></label>
+          </div>
+          <label className="mb-1 flex items-center gap-2"><input type="checkbox" checked={allowPartial} onChange={(e) => setAllowPartial(e.target.checked)} /> ไม่ต้องใช้ครบทุกสีในแต่ละข้อ (แต่ละข้อสุ่มเลือกว่าจะใช้สีไหนบ้าง)</label>
+          {allowPartial && (
+            <label className="ml-6 flex items-center gap-2">อย่างน้อย
+              <input type="number" min={2} max={Math.max(2, autoColors.length)} value={minColors} onChange={(e) => setMinColors(Math.max(2, Math.min(Math.max(2, autoColors.length), parseInt(e.target.value, 10) || 2)))} className="w-12 rounded bg-white/10 px-1 py-0.5" aria-label="ขั้นต่ำสีต่อข้อ" /> สีต่อข้อ</label>
+          )}
         </div>
         <p className="mb-2 text-[11px] opacity-70">ง่าย = สีละ 2 บีต · กลาง = ผสมสีละ 1 กับ 2 บีต · ยาก = เปลี่ยนสีทุกบีต</p>
         <div className="flex flex-wrap gap-1.5">
@@ -315,7 +350,14 @@ const StudioPanel: React.FC<Props> = ({ studio, setStudio, selected, onSelect, p
       {/* ---------------- editor ---------------- */}
       {ch && (
         <>
-          <h2 className="mb-2 font-bold">แก้โจทย์ข้อ {selected + 1}</h2>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold">แก้โจทย์ข้อ {selected + 1}<span className="text-xs font-normal opacity-70"> / {set.challenges.length}</span></h2>
+            <div className="flex gap-1.5">
+              <button className={btn} disabled={selected <= 0} onClick={() => onSelect(selected - 1)} aria-label="ย้อนกลับไปโจทย์ก่อนหน้า" title="ย้อนกลับ (← หรือ PageUp)">◀ ย้อนกลับ</button>
+              <button className={btn} disabled={selected >= set.challenges.length - 1} onClick={() => onSelect(selected + 1)} aria-label="ไปโจทย์ถัดไป" title="ถัดไป (→ หรือ PageDown)">ถัดไป ▶</button>
+            </div>
+          </div>
+          <p className="mb-2 text-[11px] opacity-60">ปุ่มลัด: ← → (หรือ PageUp / PageDown) · ขณะพิมพ์ชื่อโจทย์ใช้ Alt + ← → หรือ PageUp / PageDown</p>
           <input className={field + ' mb-2'} value={ch.title} onChange={(e) => upCh(selected, (c) => ({ ...c, title: e.target.value }))} placeholder="ชื่อโจทย์ (ไม่ใส่ก็ได้)" aria-label="ชื่อโจทย์" />
           <div className="mb-2 flex items-center gap-3 text-xs">
             <label>แถว <input type="number" min={MIN_ROWS} max={MAX_ROWS} value={ch.rows} className="w-14 rounded bg-white/10 px-1 py-0.5" onChange={(e) => upCh(selected, (c) => resizeChallenge(c, parseInt(e.target.value, 10) || c.rows, c.cols))} /></label>
