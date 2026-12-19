@@ -74,7 +74,9 @@ const FullscreenBar: React.FC<FullscreenBarProps> = (p) => {
           <label className="hidden items-center gap-1 text-xs sm:flex"><span aria-hidden="true">🔊</span>
             <input type="range" min={0} max={1} step={0.05} value={p.volume} aria-label="ระดับเสียงเพลง" className="w-16" style={{ touchAction: 'none' }} onChange={(e) => p.onVolume(parseFloat(e.target.value))} /></label>
           <button className={b} onClick={p.onHide} aria-label="ซ่อนแถบควบคุม" title="ซ่อน (แตะที่ภาพก็ซ่อนได้)">▼</button>
-          <button className={b} onClick={p.onExit} aria-label="ออกจากโหมดเต็มจอ" title="ออกจากเต็มจอ (Esc)">✕</button>
+          <button className={b} onClick={p.onExit} aria-label="ออกจากโหมดเต็มจอ" title="ย่อจอ ออกจากเต็มจอ (Esc)">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg>
+          </button>
         </div>
       </div>
     </div>
