@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BeatMap } from './beatClock';
 import { uid } from './model';
 import type { ChallengeSet } from './model';
+import { blankSet, isPristineDefault } from './store';
 import type { StudioState } from './store';
 import * as api from './serverApi';
 import type { HistoryItem, ServerBeatMap, StaffUser } from './serverApi';
@@ -61,6 +62,14 @@ export function useServerSync({ studio, setStudio, map, setMap }: Args) {
   const retries = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const downDone = useRef(false);
+  const [ready, setReady] = useState(false); // the first pull from the server has finished (or could not be done)
+
+  /** Sets that must never go to the server: refused ones, conflicting ones, and untouched built-in samples / empty sets. */
+  const effBlocked = () => {
+    const b = new Set(blocked.current);
+    for (const s of studioRef.current.sets) if (!metaRef.current.sets[s.id] && !touched.current.has(s.id) && isPristineDefault(s)) b.add(s.id);
+    return b;
+  };
 
   // remember what each set looked like when this page loaded, to tell "edited" from "just opened"
   useEffect(() => {
@@ -76,7 +85,7 @@ export function useServerSync({ studio, setStudio, map, setMap }: Args) {
   /** True if something still needs to go to the server. */
   const hasWork = useCallback(() => {
     const m = metaRef.current;
-    const p = planUp(studioRef.current.sets, m.sets, touched.current, blocked.current, seed.current);
+    const p = planUp(studioRef.current.sets, m.sets, touched.current, effBlocked(), seed.current);
     const bm = mapRef.current;
     const beatDirty = m.beat ? m.beat.hash !== mapHash(bm) : (beatTouched.current || seed.current);
     return p.save.length > 0 || p.del.length > 0 || beatDirty;
@@ -106,7 +115,7 @@ export function useServerSync({ studio, setStudio, map, setMap }: Args) {
       for (let pass = 0; pass < 6; pass++) {
         rerun.current = false;
         const sets = studioRef.current.sets;
-        const plan = planUp(sets, metaRef.current.sets, touched.current, blocked.current, seed.current);
+        const plan = planUp(sets, metaRef.current.sets, touched.current, effBlocked(), seed.current);
         for (const d of plan.del) {
           try { await api.deleteSet(d.id, d.baseVersion); dropMeta(d.id); }
           catch (e: any) {
@@ -148,7 +157,7 @@ export function useServerSync({ studio, setStudio, map, setMap }: Args) {
           }
         }
         seed.current = false;
-        if (!rerun.current && !planUp(studioRef.current.sets, metaRef.current.sets, touched.current, blocked.current, false).save.length) break;
+        if (!rerun.current && !planUp(studioRef.current.sets, metaRef.current.sets, touched.current, effBlocked(), false).save.length) break;
       }
       retries.current = 0;
       setSavedAt(new Date());
@@ -183,20 +192,22 @@ export function useServerSync({ studio, setStudio, map, setMap }: Args) {
       if (firstEver && remote.length === 0) seed.current = true;
       const pendingDeletes = new Set(Object.keys(metaRef.current.sets).filter((id) => !cur.sets.some((s) => s.id === id)));
       const plan = planDown(cur.sets, metaRef.current.sets, remote, list.deleted, pendingDeletes);
-      let sets = cur.sets.map((s) => plan.replace.find((r) => r.id === s.id)?.data ?? s).filter((s) => !plan.remove.includes(s.id));
+      // built-in samples and empty placeholder sets that were never saved are not the team's work: drop them, the server's sets take their place
+      const junk = new Set(cur.sets.filter((s) => !metaRef.current.sets[s.id] && !touched.current.has(s.id) && isPristineDefault(s) && !remote.some((r) => r.id === s.id)).map((s) => s.id));
+      let sets = cur.sets.map((s) => plan.replace.find((r) => r.id === s.id)?.data ?? s).filter((s) => !plan.remove.includes(s.id) && !junk.has(s.id));
       // sets from the server come first when this device has nothing of its own for them
       sets = [...sets, ...plan.add.map((r) => r.data)];
-      if (sets.length === 0) sets = cur.sets;
+      if (sets.length === 0) { const nb = blankSet(); initialIds.current.add(nb.id); loadHash.current.set(nb.id, hashOf(nb, 0)); sets = [nb]; }
       const index = new Map(sets.map((s, i) => [s.id, i]));
       for (const r of [...plan.replace, ...plan.add]) setMeta(r.id, r.version, hashOf(r.data, index.get(r.id) ?? 0));
       for (const a of plan.adopt) { const i = index.get(a.id); if (i !== undefined) setMeta(a.id, a.version, hashOf(sets[i], i)); }
       for (const id of plan.remove) dropMeta(id);
-      if (plan.replace.length || plan.add.length || plan.remove.length) {
+      if (plan.replace.length || plan.add.length || plan.remove.length || junk.size || sets.length !== cur.sets.length || sets[0] !== cur.sets[0]) {
         const active = sets.some((s) => s.id === cur.activeSetId) ? cur.activeSetId : sets[0].id;
         // (the ref is updated at once: a save pass that starts before React re-renders must see these sets, or it would think they were deleted here)
         studioRef.current = { sets, activeSetId: active };
         setStudio(() => ({ sets, activeSetId: active }));
-        setNotice(`รับข้อมูลล่าสุดจากเซิร์ฟเวอร์แล้ว (${plan.replace.length + plan.add.length} ชุด)`);
+        if (plan.replace.length + plan.add.length) setNotice(`รับข้อมูลล่าสุดจากเซิร์ฟเวอร์แล้ว (${plan.replace.length + plan.add.length} ชุด)`);
       }
       for (const c of plan.conflicts) toConflict(c.id, c.remote);
       // the beat map is shared: the server's copy wins when it is newer than what this device last saw
@@ -206,14 +217,14 @@ export function useServerSync({ studio, setStudio, map, setMap }: Args) {
         if (!same && metaRef.current.beat) setNotice('ค่าจังหวะเพลงถูกปรับจากเครื่องอื่น ใช้ค่าล่าสุดแล้ว');
         applyServerMap(bm.beatMap, bm.version);
       } else if (!bm.beatMap && !metaRef.current.beat) seed.current = true;
-      downDone.current = true;
+      downDone.current = true; setReady(true);
       retries.current = 0;
       finish();
       if (hasWork()) flush();
     } catch (e: any) {
       if (e.kind === 'auth') { setUser(null); setStatus('signedOut'); }
-      else if (e.kind === 'network') { setStatus('offline'); scheduleRetry(); }
-      else { setStatus('error'); setMessage(e.message || 'ดึงข้อมูลไม่สำเร็จ'); }
+      else if (e.kind === 'network') { setStatus('offline'); setReady(true); scheduleRetry(); }
+      else { setStatus('error'); setMessage(e.message || 'ดึงข้อมูลไม่สำเร็จ'); setReady(true); }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -324,5 +335,5 @@ export function useServerSync({ studio, setStudio, map, setMap }: Args) {
 
   const localOnly = studio.sets.filter((s) => !metaRef.current.sets[s.id]).length;
 
-  return { user, status, message, notice, clearNotice: () => setNotice(''), autosave, setAutosave, savedAt, conflicts, resolve, saveNow, signIn, signOut: signOutNow, history, restore, localOnly };
+  return { ready, user, status, message, notice, clearNotice: () => setNotice(''), autosave, setAutosave, savedAt, conflicts, resolve, saveNow, signIn, signOut: signOutNow, history, restore, localOnly };
 }

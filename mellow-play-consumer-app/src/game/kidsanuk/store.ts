@@ -27,6 +27,18 @@ export function sampleSets(): ChallengeSet[] {
   return [sampleSet('EP.5', 'สีไฟยามค่ำคืน', 5), sampleSet('EP.6', 'สัตว์พูดได้', 6), sampleSet('EP.7', 'โลก', 7)];
 }
 
+/** A set that is exactly one of the built-in samples, or an untouched blank one: nothing the team made, so never worth keeping or uploading. */
+export function isPristineDefault(s: ChallengeSet): boolean {
+  const blank = s.title === '' && s.challenges.length === 1 && s.challenges[0].cells.every((c) => c.toUpperCase() === '#FFFFFF');
+  if (blank) return true;
+  return sampleSpecs().some((p) => p.episode === s.episode && p.title === s.title && p.cells.length === s.challenges.length && p.cells.every((cells, i) => cells.join('') === s.challenges[i].cells.join('')));
+}
+function sampleSpecs() { return sampleSets().map((x) => ({ episode: x.episode, title: x.title, cells: x.challenges.map((c) => c.cells) })); }
+
+export function blankSet(): ChallengeSet {
+  return { id: uid('set'), episode: 'EP.1', title: '', startBeat: 0, gapBeats: 8, gapShowsNext: true, celebrationImage: '', challenges: [blankChallenge('โจทย์ 1')] };
+}
+
 export function loadStudio(): StudioState {
   try {
     const raw = localStorage.getItem(KEY);
@@ -36,7 +48,8 @@ export function loadStudio(): StudioState {
       if (sets.length) return { sets, activeSetId: sets.some((s) => s.id === j.activeSetId) ? j.activeSetId : sets[0].id };
     }
   } catch { /* corrupt or blocked storage: start from the samples */ }
-  const sets = sampleSets();
+  // nothing stored yet: start with one empty set (the team's real sets arrive from the server after sign-in)
+  const sets = [blankSet()];
   return { sets, activeSetId: sets[0].id };
 }
 

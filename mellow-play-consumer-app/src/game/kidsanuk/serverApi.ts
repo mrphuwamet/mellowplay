@@ -35,10 +35,11 @@ function classify(e: any): ApiError {
   return new ApiError('server', status, msg, body);
 }
 
+// (kept in localStorage: the sign-in lasts a year, so a device only signs in once)
 const store = {
-  get: (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } },
-  set: (k: string, v: string) => { try { sessionStorage.setItem(k, v); } catch { /* blocked */ } },
-  del: (k: string) => { try { sessionStorage.removeItem(k); } catch { /* blocked */ } },
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* blocked */ } },
+  del: (k: string) => { try { localStorage.removeItem(k); } catch { /* blocked */ } },
 };
 
 export const getToken = () => store.get(TOKEN_KEY);
@@ -52,7 +53,7 @@ const auth = () => ({ headers: { Authorization: `Bearer ${getToken() ?? ''}` } }
 
 export async function login(email: string, password: string): Promise<StaffUser> {
   try {
-    const { data } = await http.post('/auth/admin/login', { email: email.trim(), password });
+    const { data } = await http.post('/auth/admin/login', { email: email.trim(), password, longSession: true });
     if (!data?.token) throw new ApiError('invalid', 400, data?.message || 'เข้าสู่ระบบไม่สำเร็จ');
     const user: StaffUser = { id: data.user.id, fullName: data.user.fullName, email: data.user.email };
     store.set(TOKEN_KEY, data.token); store.set(USER_KEY, JSON.stringify(user));

@@ -6,6 +6,8 @@ import Stage from './Stage';
 import StudioPanel from './StudioPanel';
 import FullscreenBar from './FullscreenBar';
 import SyncBar from './SyncBar';
+import LoginGate from './LoginGate';
+import { getToken } from './serverApi';
 import { useServerSync } from './useServerSync';
 import { Hooray, TitleCard } from './Overlays';
 import { DEFAULT_BEATMAP } from './config';
@@ -28,7 +30,7 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart
  * reorder challenges, paint their colours, and tune the beat map. Edits are kept in this browser at once, and (after signing
  * in with the CRM account) saved to the server automatically.
  */
-const KidsanukDemo: React.FC = () => {
+const Studio: React.FC<{ onSignedOut: () => void }> = ({ onSignedOut }) => {
   const [studio, setStudioState] = useState<StudioState>(() => loadStudio());
   const [saveOk, setSaveOk] = useState(true);
   const [selected, setSelected] = useState(0);
@@ -98,6 +100,8 @@ const KidsanukDemo: React.FC = () => {
     engineRef.current?.refreshMetronome();
   }, [clock]);
   const sync = useServerSync({ studio, setStudio, map, setMap: mapUpdater });
+  // the sign-in ran out or was removed: back to the sign-in page (unsaved edits stay on this device and are sent after signing in again)
+  useEffect(() => { if (sync.status === 'signedOut') onSignedOut(); }, [sync.status, onSignedOut]);
 
   // ---- full screen --------------------------------------------------------------
   // The stage box (the picture plus the floating control bar) is what goes full screen, so the controls come with it.
@@ -136,7 +140,14 @@ const KidsanukDemo: React.FC = () => {
   const poke = useCallback(() => {
     setBarVisible(true);
     if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => { if (!barHold.current && fsOn.current) setBarVisible(false); }, 3000);
+    hideTimer.current = setTimeout(() => { if (!barHold.current && fsOn.current) setBarVisible(false); }, 2000);
+  }, []);
+  // Hide at once (the hide button, or a tap on the picture). Mouse jitter right afterwards must not bring it straight back.
+  const quietUntil = useRef(0);
+  const hideBar = useCallback(() => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    barHold.current = false; quietUntil.current = Date.now() + 800;
+    setBarVisible(false);
   }, []);
   const holdBar = useCallback((holding: boolean) => { barHold.current = holding; if (holding) poke(); }, [poke]);
   useEffect(() => { if (fs) poke(); else { setBarVisible(true); if (hideTimer.current) clearTimeout(hideTimer.current); } }, [fs, poke]);
@@ -230,12 +241,13 @@ const KidsanukDemo: React.FC = () => {
 
   return (
     <div className="fixed inset-0 flex flex-col bg-[#1b1530] text-white md:flex-row">
+      {!sync.ready && <div className="absolute inset-0 z-[90] flex items-center justify-center bg-[#1b1530] text-lg font-bold" role="status" data-testid="loading-server">กำลังโหลดชุดโจทย์จากเซิร์ฟเวอร์…</div>}
       <div
         ref={stageBoxRef}
         className={(pseudoFs ? 'fixed inset-0 z-50 ' : 'relative min-h-0 flex-1 ') + 'bg-[#1b1530]'}
         style={{ cursor: fs && !barVisible ? 'none' : undefined }}
-        onPointerMove={() => { if (fsOn.current) poke(); }}
-        onPointerDown={() => { if (fsOn.current) poke(); }}
+        onPointerMove={() => { if (fsOn.current && Date.now() > quietUntil.current) poke(); }}
+        onPointerDown={() => { if (fsOn.current) { if (barVisible) hideBar(); else poke(); } }}
         onDoubleClick={toggleFs}
       >
         <Stage set={set} previewIndex={selected} clock={clock} engine={engine} onWhere={onWhere} onFrame={onFrame} fxTheme={fx.theme} fxIntensity={fx.intensity}>
@@ -256,7 +268,7 @@ const KidsanukDemo: React.FC = () => {
             pos={pos} duration={map.durationSec} selected={selected} count={set.challenges.length} playingIndex={playingIndex} volume={volume}
             onSeekPreview={(v) => { setDragging(true); setPos(v); }}
             onSeekCommit={(v) => { seek(v); setDragging(false); }}
-            onChoose={choose} onToggle={toggle} onRestart={restart} onVolume={setVolume} onExit={exitFs} onHold={holdBar}
+            onChoose={choose} onToggle={toggle} onRestart={restart} onVolume={setVolume} onExit={exitFs} onHold={holdBar} onHide={hideBar}
           />
         )}
       </div>
@@ -320,6 +332,13 @@ const KidsanukDemo: React.FC = () => {
       </aside>
     </div>
   );
+};
+
+/** The studio, behind a sign-in. */
+const KidsanukDemo: React.FC = () => {
+  const [authed, setAuthed] = useState(() => !!getToken());
+  const out = useCallback(() => setAuthed(false), []);
+  return authed ? <Studio onSignedOut={out} /> : <LoginGate onDone={() => setAuthed(true)} />;
 };
 
 export default KidsanukDemo;

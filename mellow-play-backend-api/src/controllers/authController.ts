@@ -513,7 +513,7 @@ export class AuthController {
   async adminLogin(c: Context<{ Bindings: Bindings; Variables: Variables }>) {
     try {
       const config = new ConfigService(c.env);
-      const { email, password } = await c.req.json();
+      const { email, password, longSession } = await c.req.json();
       
       if (!email || !password) {
         return c.json({ success: false, message: 'Email and password are required' }, 400);
@@ -546,11 +546,11 @@ export class AuthController {
       // type: 'admin' distinguishes a CRM staff token from a consumer-app
       // token — both are signed with the same secret/shape otherwise, and
       // the admin route middleware in index.ts checks this claim.
-      const token = await AuthService.generateToken(user.id, config.jwtSecret, {
-        type: 'admin',
-        role: user.role,
-        branchId: user.branch_id,
-      });
+      const adminClaims = { type: 'admin', role: user.role, branchId: user.branch_id };
+      // longSession (asked for only by the Kidsanuk studio, which is used from a few trusted devices): a year instead of 30 days
+      const token = longSession === true
+        ? await AuthService.generateTokenWithExpiry({ userId: user.id, ...adminClaims }, config.jwtSecret, 60 * 60 * 24 * 365)
+        : await AuthService.generateToken(user.id, config.jwtSecret, adminClaims);
 
       // Fetch available branches
       let branches = [];

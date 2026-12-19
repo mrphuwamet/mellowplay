@@ -97,7 +97,7 @@ const LoginDialog: React.FC<{ onClose: () => void; onSignIn: (e: string, p: stri
   return (
     <Modal title="เข้าสู่ระบบเจ้าหน้าที่" onClose={onClose} testId="login-dialog">
       <form onSubmit={submit} className="space-y-2">
-        <p className="text-xs opacity-80">ใช้อีเมลและรหัสผ่านเดียวกับที่เข้า CRM. ระบบจะจำไว้เฉพาะในแท็บนี้ ปิดแท็บแล้วต้องเข้าใหม่</p>
+        <p className="text-xs opacity-80">ใช้อีเมลและรหัสผ่านเดียวกับที่เข้า CRM. </p>
         <label className="block">อีเมล<input className={inp} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></label>
         <label className="block">รหัสผ่าน<input className={inp} type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required /></label>
         {err && <p className="rounded bg-red-500/30 p-1.5" role="alert">{err}</p>}
